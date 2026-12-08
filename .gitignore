@@ -1,0 +1,14 @@
+runtime/
+data/
+downloads/
+logs/
+backups/
+dist/
+scratch/
+pgadmin-data/
+.env
+.env.*
+!.env.example
+!.env.preprod.example
+__pycache__/
+*.pyc
