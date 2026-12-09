@@ -189,7 +189,7 @@ def list_users():
         left join pg_auth_members m on m.member = r.oid
         left join pg_roles g on g.oid = m.roleid
         where r.rolname !~ '^pg_' and (r.rolcanlogin or r.rolsuper)
-        group by r.oid order by r.rolsuper desc, r.rolname""")
+        group by 1, 2, 3, 4, 5, 6, 7 order by r.rolsuper desc, r.rolname""")
 
 
 def list_databases():
