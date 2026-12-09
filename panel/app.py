@@ -25,8 +25,8 @@ def guard():
     if request.host not in ALLOWED_HOSTS:
         abort(400)
     if request.method == "POST":
-        token = request.form.get("csrf", "")
-        if not hmac.compare_digest(token, session.get("csrf", "")):
+        token, expected = request.form.get("csrf", ""), session.get("csrf", "")
+        if not expected or not hmac.compare_digest(token, expected):
             abort(403)
 
 
