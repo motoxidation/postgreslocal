@@ -1,0 +1,144 @@
+{% extends "base.html" %}
+{% macro hidden() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+{% macro db_select(name='database') %}
+<select name="{{ name }}">{% for d in dbs %}<option {{ 'selected' if d[0] == cfg.app_db }}>{{ d[0] }}</option>{% endfor %}</select>
+{% endmacro %}
+{% block body %}
+{% if down %}
+<section class="card"><p>Start the server to manage access.</p></section>
+{% else %}
+
+{% if pending %}
+<section class="card confirm">
+  <h2>Review SQL</h2>
+  {% for db, stmt in pending.sql %}<pre><span class="muted">{{ db }} ›</span> {{ stmt }};</pre>{% endfor %}
+  <div class="row">
+    <form method="post" action="{{ url_for('access_apply') }}" class="inline">{{ hidden() }}<button class="primary">Apply</button></form>
+    <form method="post" action="{{ url_for('access_cancel') }}" class="inline">{{ hidden() }}<button>Cancel</button></form>
+  </div>
+</section>
+{% endif %}
+
+{% if restart %}
+<section class="card warn">
+  Restart needed for: {{ restart|join(', ') }}
+  <form method="post" action="{{ url_for('server_action', action='restart') }}" class="inline">{{ hidden() }}<button>Restart now</button></form>
+</section>
+{% endif %}
+
+<section class="card">
+  <h2>Users</h2>
+  <table>
+    <thead><tr><th>Name</th><th>Access</th><th>Flags</th><th>Expires</th><th>Conn. limit</th><th></th></tr></thead>
+    <tbody>
+    {% for u in users %}
+    <tr>
+      <td><strong>{{ u[0] }}</strong></td>
+      <td>{{ u[7]|join(', ') or '—' }}</td>
+      <td class="muted">{{ 'superuser' if u[2] }} {{ 'createdb' if u[3] and not u[2] }} {{ 'createrole' if u[4] and not u[2] }} {{ 'nologin' if not u[1] }}</td>
+      <td>{{ u[5].strftime('%Y-%m-%d') if u[5] and u[5].year < 9999 else '—' }}</td>
+      <td>{{ u[6] if u[6] >= 0 else '—' }}</td>
+      <td>
+        {% if not u[2] %}
+        <details>
+          <summary>Edit</summary>
+          <form method="post" action="{{ url_for('access_preview') }}">{{ hidden() }}
+            <input type="hidden" name="op" value="grant"><input type="hidden" name="name" value="{{ u[0] }}">
+            <label>Grant <select name="template">{% for t in templates %}<option>{{ t }}</option>{% endfor %}<option>admin</option></select></label>
+            <label>on {{ db_select() }}</label><button>Preview</button>
+          </form>
+          <form method="post" action="{{ url_for('access_preview') }}">{{ hidden() }}
+            <input type="hidden" name="op" value="revoke"><input type="hidden" name="name" value="{{ u[0] }}">
+            <label>Revoke access on {{ db_select() }}</label><button>Preview</button>
+          </form>
+          <form method="post" action="{{ url_for('access_preview') }}">{{ hidden() }}
+            <input type="hidden" name="op" value="set_password"><input type="hidden" name="name" value="{{ u[0] }}">
+            <label>New password <input type="password" name="password" required autocomplete="new-password"></label><button>Preview</button>
+          </form>
+          <form method="post" action="{{ url_for('access_preview') }}">{{ hidden() }}
+            <input type="hidden" name="op" value="set_options"><input type="hidden" name="name" value="{{ u[0] }}">
+            <label>Expires <input type="date" name="valid_until" value="{{ u[5].strftime('%Y-%m-%d') if u[5] and u[5].year < 9999 }}"></label>
+            <label>Conn. limit <input type="number" name="connlimit" min="-1" value="{{ u[6] }}"></label>
+            <label><input type="checkbox" name="login" {{ 'checked' if u[1] }}> Can log in</label><button>Preview</button>
+          </form>
+          <form method="post" action="{{ url_for('access_preview') }}">{{ hidden() }}
+            <input type="hidden" name="op" value="drop_user"><input type="hidden" name="name" value="{{ u[0] }}">
+            <button class="danger">Drop user…</button>
+          </form>
+        </details>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="card">
+  <h2>New user</h2>
+  <form method="post" action="{{ url_for('access_preview') }}" class="grid">{{ hidden() }}
+    <input type="hidden" name="op" value="create_user">
+    <label>Name <input name="name" required pattern="[a-z_][a-z0-9_]*"></label>
+    <label>Password <input type="password" name="password" required autocomplete="new-password"></label>
+    <label>Access <select name="template"><option value="">none</option>{% for t in templates %}<option>{{ t }}</option>{% endfor %}<option>admin</option></select></label>
+    <label>Database {{ db_select() }}</label>
+    <label>Expires <input type="date" name="valid_until"></label>
+    <label>Conn. limit <input type="number" name="connlimit" min="-1" placeholder="none"></label>
+    <button class="primary">Preview</button>
+  </form>
+  <p class="muted small">readonly: select · readwrite: select/insert/update/delete · owner: all + create in schemas · admin: createdb, createrole.
+  Each is a group role (<code>&lt;db&gt;_readonly</code> …) with default privileges, so tables created later are covered.</p>
+</section>
+
+<section class="card">
+  <h2>Databases</h2>
+  <table>
+    <thead><tr><th>Name</th><th>Owner</th><th>Size</th><th></th></tr></thead>
+    <tbody>
+    {% for d in dbs %}
+    <tr><td>{{ d[0] }}</td><td>{{ d[1] }}</td><td>{{ d[2] }}</td>
+      <td>{% if d[0] not in ('postgres', cfg.app_db) %}
+        <form method="post" action="{{ url_for('access_preview') }}" class="inline">{{ hidden() }}
+          <input type="hidden" name="op" value="drop_db"><input type="hidden" name="name" value="{{ d[0] }}">
+          <input name="confirm" placeholder="type name to drop" size="16"><button class="danger">Drop…</button>
+        </form>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <form method="post" action="{{ url_for('access_preview') }}" class="row">{{ hidden() }}
+    <input type="hidden" name="op" value="create_db">
+    <input name="name" placeholder="new database" required pattern="[a-z_][a-z0-9_]*">
+    <select name="owner"><option value="">owner: {{ cfg.superuser }}</option>{% for u in users if u[1] and not u[2] %}<option>{{ u[0] }}</option>{% endfor %}</select>
+    <button>Preview</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Network</h2>
+  <p class="muted">This machine can always connect. Add addresses to allow other machines.</p>
+  <ul class="plain">
+    <li><code>127.0.0.1/32</code>, <code>::1/128</code> <span class="muted">always</span></li>
+    {% for n in networks %}
+    <li><code>{{ n }}</code>
+      <form method="post" action="{{ url_for('access_network') }}" class="inline">{{ hidden() }}
+        <input type="hidden" name="remove" value="{{ n }}"><button class="link">remove</button></form></li>
+    {% endfor %}
+  </ul>
+  <form method="post" action="{{ url_for('access_network') }}" class="row">{{ hidden() }}
+    <input name="cidr" placeholder="192.168.1.0/24 or 10.0.0.5" required><button>Allow</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Export</h2>
+  <div class="row">
+    <form method="post" action="{{ url_for('access_export') }}" class="inline">{{ hidden() }}<button>Export to db/access/roles.sql</button></form>
+    {% if groups %}
+    <form method="post" action="{{ url_for('access_preview') }}" class="inline">{{ hidden() }}
+      <input type="hidden" name="op" value="resync"><button>Re-sync grants</button></form>
+    {% endif %}
+  </div>
+  <p class="muted small">Idempotent SQL for users, groups and grants, without passwords. Included in releases.</p>
+</section>
+{% endif %}
+{% endblock %}

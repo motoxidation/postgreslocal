@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% macro hidden() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+{% macro btn(action, label, cls='') %}
+<form method="post" action="{{ url_for('migrations_action', action=action) }}" class="inline">{{ hidden() }}<button class="{{ cls }}">{{ label }}</button></form>
+{% endmacro %}
+{% block body %}
+<section class="card">
+  <h2>Migrations <span class="muted small">db/migrations → {{ cfg.app_db }}</span></h2>
+  {% if files %}
+  <table>
+    <thead><tr><th>File</th><th>State</th></tr></thead>
+    <tbody>
+    {% for f, applied in files %}<tr><td><code>{{ f }}</code></td><td>{{ 'applied' if applied else 'pending' }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">No migrations yet.</p>{% endif %}
+  <div class="row">
+    {{ btn('up', 'Apply pending', 'primary') }}
+    {{ btn('down', 'Roll back last') }}
+    {{ btn('status', 'Status') }}
+    {{ btn('verify', 'Verify') }}
+  </div>
+  <form method="post" action="{{ url_for('migrations_action', action='new') }}" class="row">{{ hidden() }}
+    <input name="name" placeholder="create_orders" required pattern="[a-z_][a-z0-9_]*"><button>New migration</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Preprod</h2>
+  <p class="muted">Verify rebuilds every migration in a scratch database, tests rollback of the latest one and checks <code>db/schema.sql</code> for drift. Release runs verify, then packages migrations, schema and roles into <code>dist/</code>.</p>
+  <div class="row">
+    {{ btn('release', 'Build release', 'primary') }}
+    {% if cfg.has_preprod %}{{ btn('preprod-status', 'Preprod status') }}{% else %}<span class="muted small">Add <code>.env.preprod</code> to check preprod status.</span>{% endif %}
+  </div>
+  {% if releases %}
+  <ul class="plain">{% for r in releases %}<li><code>dist/{{ r }}</code></li>{% endfor %}</ul>
+  {% endif %}
+</section>
+{% endblock %}

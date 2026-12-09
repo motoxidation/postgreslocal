@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% macro hidden() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+{% block body %}
+<section class="card">
+  <h2>pgAdmin</h2>
+  <form method="post" action="{{ url_for('tools_action', action='pgadmin') }}" class="inline">{{ hidden() }}<button class="primary">Open pgAdmin</button></form>
+</section>
+
+<section class="card">
+  <h2>Backup</h2>
+  <form method="post" action="{{ url_for('tools_action', action='dump') }}" class="row">{{ hidden() }}
+    <select name="db">{% for d in dbs %}<option {{ 'selected' if d == cfg.app_db }}>{{ d }}</option>{% endfor %}</select>
+    <button>Back up</button>
+  </form>
+  {% if backups %}
+  <form method="post" action="{{ url_for('tools_action', action='restore') }}" class="row">{{ hidden() }}
+    <select name="file">{% for b in backups %}<option>{{ b }}</option>{% endfor %}</select>
+    <span>into</span>
+    <select name="db">{% for d in dbs %}<option {{ 'selected' if d == cfg.app_db }}>{{ d }}</option>{% endfor %}</select>
+    <button>Restore</button>
+  </form>
+  {% endif %}
+</section>
+
+<section class="card warn">
+  <h2>Reset</h2>
+  <p>Deletes every database in <code>data/{{ cfg.major }}</code> and creates a fresh cluster.</p>
+  <form method="post" action="{{ url_for('tools_action', action='reset') }}" class="row">{{ hidden() }}
+    <input name="confirm" placeholder="type reset"><button class="danger">Reset cluster</button>
+  </form>
+</section>
+{% endblock %}

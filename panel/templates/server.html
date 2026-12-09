@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block body %}
+<section class="card">
+  <h2>Server</h2>
+  <div class="row">
+    {% for a in ['start', 'stop', 'restart'] %}
+    <form method="post" action="{{ url_for('server_action', action=a) }}" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button {{ 'disabled' if (a == 'start' and running) or (a != 'start' and not running) }}>{{ a|capitalize }}</button>
+    </form>
+    {% endfor %}
+  </div>
+  {% if info and info.error %}<p class="error">{{ info.error }}</p>
+  {% elif info %}
+  <dl>
+    <dt>Version</dt><dd>{{ info.version }}</dd>
+    <dt>Uptime</dt><dd>{{ info.uptime }}</dd>
+    <dt>App database</dt><dd><code>postgresql://{{ cfg.superuser }}:&lt;password&gt;@127.0.0.1:{{ cfg.port }}/{{ cfg.app_db }}</code></dd>
+  </dl>
+  {% endif %}
+</section>
+<section class="card">
+  <h2>Log</h2>
+  <pre class="log">{{ log or 'No log yet' }}</pre>
+</section>
+{% endblock %}

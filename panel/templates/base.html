@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>postgreslocal</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+{% if session.auth %}
+<header>
+  <strong>postgreslocal</strong>
+  <span class="pill {{ 'up' if running else 'down' }}">{{ 'running' if running else 'stopped' }}</span>
+  <span class="muted">PostgreSQL {{ cfg.version }} · 127.0.0.1:{{ cfg.port }}</span>
+  <nav>
+    {% for ep, label in [('server','Server'),('access_page','Access'),('migrations','Migrations'),('tools','Tools')] %}
+    <a href="{{ url_for(ep) }}" class="{{ 'active' if request.endpoint == ep }}">{{ label }}</a>
+    {% endfor %}
+    <form method="post" action="{{ url_for('logout') }}" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><button class="link">Log out</button>
+    </form>
+  </nav>
+</header>
+{% endif %}
+<main>
+{% if result %}
+<div class="result {{ 'ok' if result.ok else 'err' }}">
+  <strong>{{ result.title }}</strong>
+  {% if result.text %}<pre>{{ result.text }}</pre>{% endif %}
+</div>
+{% endif %}
+{% block body %}{% endblock %}
+</main>
+</body>
+</html>
