@@ -9,6 +9,25 @@ A portable, no-admin PostgreSQL dev environment for Windows, made of four parts:
 
 The whole thing ships as a single folder or zip. You can copy it anywhere and run it without admin.
 
+## Status
+
+| Phase | State |
+|---|---|
+| 1. Spike | Done. Postgres, pgAdmin, embeddable Python and dbmate all run as a standard user from any path |
+| 2. Core CLI | Done |
+| 3. pgAdmin | Done. `APPDATA`/`LOCALAPPDATA` redirected and `--user-data-dir` passed, so nothing is written to the user profile |
+| 4. Migrations | Done. verify catches drift and broken rollbacks |
+| 5. Control Panel | Done |
+| 6. Bundle and release | Done. CI smoke test on push, bundles attached on `v*` tags |
+| 7. Version upgrades | **Not started** |
+
+Spike findings:
+- The EDB zip doesn't ship the VC++ runtime DLLs. The embeddable Python and pgAdmin each ship their own copies, but Postgres relies on the system copy, which Windows 10/11 normally has. Check this on a clean VM before rollout.
+- `pg_ctl start` must not inherit the caller's stdout/stderr, or the caller hangs. The script launches it through ShellExecute.
+- pgAdmin's NW.js shell ignores `LOCALAPPDATA` for its profile, so `--user-data-dir` is required.
+- Embeddable Python ignores the script's folder on `sys.path`, so the panel adds it itself.
+- Windows PowerShell's `ZipFile` writes backslash entry names, so zips are written entry by entry with `/`.
+
 ---
 
 ## How it works
@@ -139,8 +158,8 @@ postgreslocal/
 ```
 
 Binaries aren't committed because GitHub rejects files over 100 MB. `setup` downloads them and checks the SHA256 against `versions.json`. A **prebuilt bundle** goes on **GitHub Releases** (2 GB per-file limit) for offline or locked-down machines:
-- **lite**: Postgres + Panel + dbmate, roughly 80–120 MB
-- **full**: lite + pgAdmin, roughly 350–450 MB (exact sizes measured in Phase 1)
+- **lite**: Postgres + Panel + dbmate, 68 MB measured
+- **full**: lite + pgAdmin, 319 MB measured
 
 ---
 

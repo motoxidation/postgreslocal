@@ -1,0 +1,114 @@
+# postgreslocal
+
+Portable PostgreSQL 14.12 for local development on Windows, with no installer and no admin rights.
+
+- **PostgreSQL** runs from a plain folder as your user (no service, no registry)
+- **Control Panel**, a local web UI: start/stop, users and access, network rules, migrations, backups
+- **pgAdmin 4**, bundled and portable (its settings live inside the folder)
+- **Migrations** with [dbmate](https://github.com/amacneil/dbmate): plain SQL files, verified locally and packaged for preprod
+
+## Quick start
+
+```bat
+git clone <this repo> C:\dev\postgreslocal
+cd C:\dev\postgreslocal
+pg setup        :: downloads ~350 MB once, checks SHA256, creates the cluster
+pg start
+pg ui           :: Control Panel at http://127.0.0.1:8432
+```
+
+Or download a prebuilt bundle from Releases, unzip it, and run `pg setup` (nothing to download):
+
+| Bundle | Contents | Size |
+|---|---|---|
+| `postgreslocal-14.12-win-x64-lite.zip` | PostgreSQL, Control Panel, dbmate | ~70 MB |
+| `postgreslocal-14.12-win-x64.zip` | the same plus pgAdmin 4 | ~320 MB |
+
+Unzip to a short path like `C:\dev\`. Very long paths can hit the Windows 260-character limit.
+
+Connect with `postgresql://postgres:postgres@127.0.0.1:5432/app`.
+
+## Configuration
+
+`.env` is created from `.env.example` on first run:
+
+| Key | Default | |
+|---|---|---|
+| `PG_VERSION` | `14.12` | must be listed in `config/versions.json` |
+| `PG_PORT` | `5432` | change it to run next to another Postgres |
+| `PG_SUPERUSER` / `PG_PASSWORD` | `postgres` / `postgres` | used by `pg init` and the Control Panel login |
+| `APP_DB` | `app` | created on start, the target for migrations |
+| `PANEL_PORT` | `8432` | |
+
+## Commands
+
+```
+pg setup [--lite]          download, verify, extract, init (--lite skips pgAdmin)
+pg start | stop | restart | status
+pg psql [db]
+pg ui [--no-browser]       Control Panel
+pg pgadmin                 portable pgAdmin, local server pre-registered
+pg migrate new <name>      db/migrations/<timestamp>_<name>.sql
+pg migrate up | down | status | dump
+pg migrate verify          rebuild from zero, test rollback, check schema drift
+pg migrate status --target preprod
+pg release                 verify + package for preprod in dist/
+pg dump [--db x] | restore <file> [--db x]
+pg reset [--force]         delete and re-create the cluster
+pg env                     print PATH/PG* lines for your shell
+pg bundle [--lite]         build a portable zip in dist/
+```
+
+From PowerShell, use `.\pg`.
+
+## Control Panel
+
+Sign in with `PG_PASSWORD`. The panel only listens on `127.0.0.1`.
+
+- **Server**: start/stop/restart, version, uptime, server log
+- **Access**:
+  - create users, reset passwords, set expiry and connection limits, drop users
+  - grant a user `readonly`, `readwrite`, `owner` or `admin` on a database. The first three are group roles (`<db>_readonly`, …) with default privileges, so tables created later are covered
+  - every change shows its SQL for review before it runs
+  - **Network**: allow other machines by IP/CIDR (needs a restart; Windows Firewall rules still need admin)
+  - **Export** writes `db/access/roles.sql`, an idempotent file without passwords, for preprod
+- **Migrations**: pending/applied list, apply, roll back, verify, build a release, check preprod status
+- **Tools**: open pgAdmin, back up and restore, reset
+
+## Migrations → preprod
+
+```
+db/
+  migrations/   one .sql per change (-- migrate:up / -- migrate:down)
+  access/       roles.sql from the Control Panel
+  schema.sql    generated after each migrate; commit it
+```
+
+1. `pg migrate new add_orders`, write the up/down SQL (pgAdmin's Query Tool helps)
+2. `pg migrate up`, then test locally
+3. `pg migrate verify` applies everything to a scratch database from zero, rolls back and reapplies the newest migration, and fails if `db/schema.sql` differs from a fresh build (catches hand edits)
+4. `pg release` produces `dist/release-<timestamp>.zip` with migrations, schema, roles, `SHA256SUMS` and `APPLY.md`
+5. Put `DATABASE_URL` in `.env.preprod` to compare with `pg migrate status --target preprod`. Writing to preprod always asks for confirmation and never happens automatically
+
+pgAdmin's **Schema Diff** (Tools menu) can also compare local with preprod.
+
+## Portability
+
+- Everything lives in this folder: binaries in `runtime/`, data in `data/<major>/`, pgAdmin settings in `pgadmin-data/`
+- Stop the server before copying or moving the folder
+- Clusters use the `C` locale and UTF-8, so a data folder works on any Windows machine
+- Keep it out of OneDrive/Dropbox folders, which can lock database files
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `Port 5432 is already in use by 'postgres'` | another Postgres is running; set `PG_PORT=5433` |
+| Scripts are blocked | `pg.cmd` runs PowerShell with `-ExecutionPolicy Bypass` for that process only; run it through `pg.cmd`, not `pg.ps1` |
+| Checksum mismatch | the download was corrupted or intercepted; it is deleted, run `pg setup` again |
+| Behind a proxy | download the files listed in `config/versions.json` into `downloads/` by hand, or use a release bundle |
+| Server won't start | see `logs/postgres-14.log` |
+
+## Licenses
+
+PostgreSQL and pgAdmin use the PostgreSQL License. dbmate is MIT. Python is under the PSF License. Binaries come from the official EnterpriseDB, python.org and dbmate GitHub releases.
