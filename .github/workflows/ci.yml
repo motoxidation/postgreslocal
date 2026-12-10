@@ -1,0 +1,74 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+jobs:
+  smoke:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: downloads
+          key: downloads-${{ hashFiles('config/versions.json') }}
+
+      - name: Setup
+        run: .\pg.cmd setup --lite
+
+      - name: Start
+        run: .\pg.cmd start
+
+      - name: Migrations
+        run: |
+          .\pg.cmd migrate new ci_smoke
+          $f = Get-ChildItem db\migrations\*ci_smoke.sql
+          Set-Content $f "-- migrate:up`ncreate table ci_smoke (id serial primary key);`n`n-- migrate:down`ndrop table ci_smoke;"
+          .\pg.cmd migrate up; if ($LASTEXITCODE) { exit 1 }
+          .\pg.cmd migrate verify; if ($LASTEXITCODE) { exit 1 }
+          .\pg.cmd release; if ($LASTEXITCODE) { exit 1 }
+
+      - name: Control Panel
+        run: |
+          $py = (Get-ChildItem runtime\python\*\python.exe).FullName
+          $p = Start-Process $py -ArgumentList 'panel\app.py' -PassThru -NoNewWindow
+          $ok = $false
+          foreach ($i in 1..30) {
+            try { if ((Invoke-WebRequest http://127.0.0.1:8432/login -UseBasicParsing).StatusCode -eq 200) { $ok = $true; break } } catch {}
+            Start-Sleep 1
+          }
+          Stop-Process $p -Force
+          if (-not $ok) { exit 1 }
+
+      - name: Stop
+        if: always()
+        run: .\pg.cmd stop
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: smoke
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: downloads
+          key: downloads-${{ hashFiles('config/versions.json') }}
+
+      - name: Build bundles
+        run: |
+          .\pg.cmd setup; if ($LASTEXITCODE) { exit 1 }
+          .\pg.cmd bundle --lite; if ($LASTEXITCODE) { exit 1 }
+          .\pg.cmd bundle; if ($LASTEXITCODE) { exit 1 }
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME (Get-ChildItem dist\postgreslocal-*.zip).FullName --title $env:GITHUB_REF_NAME --generate-notes
