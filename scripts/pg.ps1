@@ -282,6 +282,46 @@ function Test-Flag([string]$Name) { $Rest -contains $Name }
 
 function Get-MigrationFiles { @(Get-ChildItem $MigrationsDir -Filter '*.sql' -ErrorAction SilentlyContinue | Sort-Object Name) }
 
+function Test-HasDown([string]$Path) {
+    $text = [IO.File]::ReadAllText($Path)
+    $i = $text.IndexOf('-- migrate:down')
+    if ($i -lt 0) { return $false }
+    $body = $text.Substring($i).Split("`n") | Select-Object -Skip 1 |
+        Where-Object { $_.Trim() -and -not $_.Trim().StartsWith('--') }
+    [bool]$body
+}
+
+function Import-Migrations([string]$Src) {
+    if (-not (Test-Path $Src -PathType Container)) { throw "Folder not found: $Src" }
+    New-Dir $MigrationsDir
+    $src = (Resolve-Path $Src).Path.TrimEnd('\')
+    $inPlace = $src -eq (Resolve-Path $MigrationsDir).Path.TrimEnd('\')
+    $natural = { [regex]::Replace($_.Name, '\d+', { param($m) $m.Value.PadLeft(10, '0') }) }
+    $files = @(Get-ChildItem $src -Filter '*.sql' | Sort-Object $natural)
+    if ($inPlace) { $files = @($files | Where-Object { $_.Name -notmatch '^\d{14}_' }) }
+    if ($files.Count -eq 0) { Write-Host 'Nothing to import'; return }
+    $existing = @(Get-MigrationFiles | Where-Object { $_.Name -match '^\d{14}_' })
+    $next = 1
+    if ($existing.Count) { $next = [int64]($existing[-1].Name.Substring(0, 14)) + 1 }
+    $utf8 = New-Object Text.UTF8Encoding($false)
+    foreach ($f in $files) {
+        $text = (Get-Content $f.FullName -Raw -Encoding UTF8)
+        if ($null -eq $text) { $text = '' }
+        if ($text -match '(?m)^\s*\\') { Write-Host "  warning: $($f.Name) has psql meta-commands (\...), which dbmate can't run" -ForegroundColor Yellow }
+        if ($text -notmatch '--\s*migrate:up') {
+            $opts = if ($text -match '(?i)\bconcurrently\b|\bcreate\s+database\b|\bvacuum\b') { ' transaction:false' } else { '' }
+            $text = "-- migrate:up$opts`n" + $text.TrimEnd() + "`n`n-- migrate:down`n"
+        }
+        $base = [IO.Path]::GetFileNameWithoutExtension($f.Name) -replace '[^A-Za-z0-9_]+', '_'
+        $name = '{0:D14}_{1}.sql' -f $next, $base
+        [IO.File]::WriteAllText((Join-Path $MigrationsDir $name), ($text -replace "`r`n", "`n"), $utf8)
+        if ($inPlace) { Remove-Item $f.FullName }
+        Write-Host "  $($f.Name) -> $name"
+        $next++
+    }
+    Write-Host "Imported $($files.Count) file(s). Check the order above, then run: pg migrate up"
+}
+
 function Invoke-Verify {
     Assert-Running
     $files = Get-MigrationFiles
@@ -295,9 +335,14 @@ function Invoke-Verify {
         Invoke-Exe "$PgBin\createdb.exe" @($vdb) -Capture | Out-Null
         Write-Host "1/3 apply all $($files.Count) migrations from scratch"
         Invoke-Dbmate $url @('up') -NoDump -Capture | Out-Null
-        Write-Host "2/3 rollback + reapply $($files[-1].Name)"
-        Invoke-Dbmate $url @('rollback') -NoDump -Capture | Out-Null
-        Invoke-Dbmate $url @('up') -NoDump -Capture | Out-Null
+        if (Test-HasDown $files[-1].FullName) {
+            Write-Host "2/3 rollback + reapply $($files[-1].Name)"
+            Invoke-Dbmate $url @('rollback') -NoDump -Capture | Out-Null
+            Invoke-Dbmate $url @('up') -NoDump -Capture | Out-Null
+        }
+        else {
+            Write-Host "2/3 skipped: $($files[-1].Name) has no migrate:down" -ForegroundColor Yellow
+        }
         Write-Host '3/3 compare schema with db\schema.sql'
         Invoke-Dbmate $url @('dump') -Schema $tmpSchema -Capture | Out-Null
         if (-not (Test-Path $SchemaFile)) {
@@ -334,6 +379,11 @@ function Invoke-Migrate {
         if ($Rest.Count -lt 2) { throw 'Usage: pg migrate new <name>' }
         New-Dir $MigrationsDir
         Invoke-Dbmate (Get-DbUrl $AppDb) @('new', $Rest[1]) -NoDump
+        return
+    }
+    if ($sub -eq 'import') {
+        $from = if ($Rest.Count -gt 1) { $Rest[1] } else { $MigrationsDir }
+        Import-Migrations $from
         return
     }
     if ($sub -eq 'verify') { if (-not (Invoke-Verify)) { exit 1 }; return }
@@ -507,6 +557,7 @@ usage: pg <command>
   ui [--no-browser]       Control Panel
   pgadmin                 launch pgAdmin
   migrate new <name>      new migration file
+  migrate import [folder] number plain .sql files and add migrate headers
   migrate up | down | status | dump
   migrate verify          rebuild from scratch in a scratch db and check drift
   migrate status --target preprod

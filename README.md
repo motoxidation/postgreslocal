@@ -49,6 +49,7 @@ pg psql [db]
 pg ui [--no-browser]       Control Panel
 pg pgadmin                 portable pgAdmin, local server pre-registered
 pg migrate new <name>      db/migrations/<timestamp>_<name>.sql
+pg migrate import [folder] turn plain .sql files into numbered migrations
 pg migrate up | down | status | dump
 pg migrate verify          rebuild from zero, test rollback, check schema drift
 pg migrate status --target preprod
@@ -84,6 +85,7 @@ db/
   schema.sql    generated after each migrate; commit it
 ```
 
+0. Have existing plain `.sql` schema files? Drop them in `db/migrations` and run `pg migrate import`. It numbers them in natural filename order (`2_x` before `10_x`) and adds `-- migrate:up` headers. Check the printed order, then run `pg migrate up`
 1. `pg migrate new add_orders`, write the up/down SQL (pgAdmin's Query Tool helps)
 2. `pg migrate up`, then test locally
 3. `pg migrate verify` applies everything to a scratch database from zero, rolls back and reapplies the newest migration, and fails if `db/schema.sql` differs from a fresh build (catches hand edits)
