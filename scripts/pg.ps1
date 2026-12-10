@@ -536,7 +536,7 @@ switch ($Command) {
     'restore' { Invoke-Restore }
     'reset' { Reset-Cluster }
     'env' { Show-Env }
-    'bundle' { & "$Root\tools\bundle.ps1" @Rest; if ($LASTEXITCODE) { exit $LASTEXITCODE } }
+    'bundle' { & "$Root\tools\bundle.ps1" @Rest; exit $LASTEXITCODE }
     { $_ -in 'help', '-h', '--help' } { Show-Help }
     default { Show-Help; exit 1 }
 }

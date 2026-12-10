@@ -47,3 +47,4 @@ finally { $z.Dispose() }
 Remove-Item $stage -Recurse -Force
 $mb = [math]::Round((Get-Item $zip).Length / 1MB)
 Write-Host "Bundle: dist\$name.zip ($mb MB)"
+exit 0
