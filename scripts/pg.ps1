@@ -89,10 +89,13 @@ function Get-Artifact($Info) {
     if (-not (Test-Path $dest)) {
         Write-Host "Downloading $($Info.file)"
         $part = "$dest.part"
+        $done = $false
         if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-            Invoke-Exe 'curl.exe' @('-fsSL', '--retry', '3', '-o', $part, $Info.url)
+            # revocation servers are often blocked on corporate networks; the sha256 check covers integrity
+            $null = Invoke-Exe 'curl.exe' @('-fsSL', '--retry', '3', '--ssl-revoke-best-effort', '-o', $part, $Info.url) -Capture -AllowFail
+            $done = $LASTEXITCODE -eq 0
         }
-        else {
+        if (-not $done) {
             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
             Invoke-WebRequest -Uri $Info.url -OutFile $part -UseBasicParsing
         }
