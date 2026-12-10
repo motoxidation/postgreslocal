@@ -29,8 +29,8 @@ function Copy-Tree([string]$Src, [string]$Dst) {
     if ($LASTEXITCODE -ge 8) { throw "robocopy failed for $Src" }
 }
 
-foreach ($d in 'scripts', 'panel', 'config', 'db', 'tools') { Copy-Tree "$Root\$d" "$stage\$d" }
-foreach ($f in 'pg.cmd', 'README.md', 'PLAN.md', '.env.example', '.env.preprod.example', '.gitignore') {
+foreach ($d in 'scripts', 'panel', 'config', 'db', 'tools', 'licenses') { Copy-Tree "$Root\$d" "$stage\$d" }
+foreach ($f in 'pg.cmd', 'README.md', 'PLAN.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', '.env.example', '.env.preprod.example', '.gitignore') {
     if (Test-Path "$Root\$f") { Copy-Item "$Root\$f" "$stage\$f" }
 }
 foreach ($p in $parts) { Copy-Tree "$Root\$p" "$stage\$p" }

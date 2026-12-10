@@ -111,4 +111,4 @@ pgAdmin's **Schema Diff** (Tools menu) can also compare local with preprod.
 
 ## Licenses
 
-PostgreSQL and pgAdmin use the PostgreSQL License. dbmate is MIT. Python is under the PSF License. Binaries come from the official EnterpriseDB, python.org and dbmate GitHub releases.
+MIT, see [LICENSE](LICENSE). Bundled third-party software (PostgreSQL, pgAdmin, dbmate, Python, psycopg, Flask) keeps its own license; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and `licenses/`.
