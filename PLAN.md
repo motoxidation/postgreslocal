@@ -37,7 +37,7 @@ Spike findings:
 | PostgreSQL | EDB's **binaries zip** (not the installer). `initdb` + `pg_ctl` run it as a normal user process. Verified: the 14.12 zip URL works (HTTP 200, ~334 MB) |
 | pgAdmin 4 | The EDB zip includes a `pgAdmin 4/` folder (desktop app with its own Python). A `config_local.py` points its storage at the bundle instead of `%APPDATA%` |
 | Control Panel | A Flask app on the **Windows embeddable Python** (a ~15 MB zip that needs no install), with its dependencies shipped alongside. Listens on `127.0.0.1` only |
-| Migrations | **dbmate**, a single `.exe` that applies plain SQL files with `-- migrate:up` / `-- migrate:down` sections (see decision D1) |
+| Migrations | A small runner on top of `psql` that runs plain `.sql` files as-is, once each, in filename order (see decision D1) |
 | Entry point | `pg.cmd` runs `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\pg.ps1`. Bypass at process scope needs no admin |
 
 Nothing writes to Program Files, HKLM or the service manager, and no machine-wide env vars are set. All paths are resolved from the bundle root.
@@ -123,7 +123,7 @@ db/
 4. **Release**: `pg.cmd release` writes `dist/release-<timestamp>/`, which contains:
    - the migration files not yet in preprod (or all of them, with a status check)
    - `roles.sql`, `schema.sql` and `SHA256SUMS`
-   - `APPLY.md`, the exact command: `dbmate --url "$PREPROD_DATABASE_URL" up`
+   - `APPLY.md` and `apply.sh`: `DATABASE_URL=... ./apply.sh`
 5. **Pre-flight against preprod** (optional, read-only): `pg.cmd migrate status --target preprod` shows what's pending there. Connection details come from `.env.preprod`, which is gitignored. Optionally, run pgAdmin Schema Diff local ↔ preprod.
 6. **Apply to preprod** with the release package. The tool **never** writes to preprod unless you run `up` against it yourself; nothing does it automatically.
 
@@ -158,7 +158,7 @@ postgreslocal/
 ```
 
 Binaries aren't committed because GitHub rejects files over 100 MB. `setup` downloads them and checks the SHA256 against `versions.json`. A **prebuilt bundle** goes on **GitHub Releases** (2 GB per-file limit) for offline or locked-down machines:
-- **lite**: Postgres + Panel + dbmate, 68 MB measured
+- **lite**: Postgres + Panel, ~60 MB measured
 - **full**: lite + pgAdmin, 319 MB measured
 
 ---
@@ -167,7 +167,7 @@ Binaries aren't committed because GitHub rejects files over 100 MB. `setup` down
 
 | # | Topic | Decision | Why |
 |---|---|---|---|
-| D1 | Migration tool | **dbmate** (recommended) | Single exe, plain SQL, up/down, schema dump, no Java. **If preprod already deploys with Flyway, Liquibase, EF, Prisma or similar, use that tool instead.** Local has to match how preprod is deployed |
+| D1 | Migration tool | **Plain SQL via psql**, tracked in `sql_migrations` (replaced dbmate) | Existing schema files have to run unchanged: no renaming, no `migrate:up` headers. psql also allows `\i`/`\copy`. No automatic rollback; use backups or a new file |
 | D2 | Panel stack | Flask + psycopg on embeddable Python | Portable, no install, easy to maintain. Fallback: reuse pgAdmin's bundled Python to save ~30 MB, at the cost of coupling to pgAdmin's library versions |
 | D3 | pgAdmin version | The copy bundled with the 14.12 zip at first; tracked separately in `versions.json` | The bundled copy is old (8.x era). A newer copy can come later from the pgAdmin installer, unpacked with `innoextract`, which needs no admin |
 | D4 | Locale | `--locale=C`, `UTF8` | Windows locale names differ between machines, and the data dir has to work on all of them |

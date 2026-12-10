@@ -25,9 +25,9 @@ jobs:
 
       - name: Migrations
         run: |
-          .\pg.cmd migrate new ci_smoke
-          $f = Get-ChildItem db\migrations\*ci_smoke.sql
-          Set-Content $f "-- migrate:up`ncreate table ci_smoke (id serial primary key);`n`n-- migrate:down`ndrop table ci_smoke;"
+          Set-Content db\migrations\1_users.sql "create table users (id serial primary key);"
+          Set-Content db\migrations\10_orders.sql "create table orders (id serial primary key, user_id int references profiles(user_id));"
+          Set-Content db\migrations\2_profiles.sql "create table profiles (user_id int primary key references users(id));"
           .\pg.cmd migrate up; if ($LASTEXITCODE) { exit 1 }
           .\pg.cmd migrate verify; if ($LASTEXITCODE) { exit 1 }
           .\pg.cmd release; if ($LASTEXITCODE) { exit 1 }

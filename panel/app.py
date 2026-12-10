@@ -1,4 +1,5 @@
 import hmac
+import re
 import secrets
 import sys
 import threading
@@ -187,16 +188,20 @@ def access_network():
     return back("access_page")
 
 
+def natural(name):
+    return re.sub(r"\d+", lambda m: m.group().zfill(20), name)
+
+
 def migration_files():
     d = ROOT / "db" / "migrations"
-    files = sorted(p.name for p in d.glob("*.sql")) if d.exists() else []
+    files = sorted((p.name for p in d.glob("*.sql")), key=natural) if d.exists() else []
     applied = set()
     if is_running():
         try:
-            applied = {r[0] for r in query("select version from schema_migrations", db=cfg.app_db)}
+            applied = {r[0] for r in query("select filename from sql_migrations", db=cfg.app_db)}
         except Exception:
             pass
-    return [(f, f.split("_")[0] in applied) for f in files]
+    return [(f, f in applied) for f in files]
 
 
 @app.get("/migrations")
@@ -216,9 +221,9 @@ def migrations_action(action):
             set_result(False, "Use lowercase letters, digits and _ for the name")
             return back("migrations")
         ok, out = run_pg("migrate", "new", name)
-    elif action in ("up", "down", "status", "verify"):
+    elif action in ("up", "status", "verify"):
         ok, out = run_pg("migrate", action)
-        if ok and action in ("up", "down") and access.existing_groups():
+        if ok and action == "up" and access.existing_groups():
             access.execute(access.build("resync", {}))
             out += "\nRe-synced template grants."
     elif action == "preprod-status":

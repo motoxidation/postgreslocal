@@ -5,7 +5,7 @@ Portable PostgreSQL 14.12 for local development on Windows, with no installer an
 - **PostgreSQL** runs from a plain folder as your user (no service, no registry)
 - **Control Panel**, a local web UI: start/stop, users and access, network rules, migrations, backups
 - **pgAdmin 4**, bundled and portable (its settings live inside the folder)
-- **Migrations** with [dbmate](https://github.com/amacneil/dbmate): plain SQL files, verified locally and packaged for preprod
+- **Migrations**: drop plain `.sql` files in a folder; each runs once, in order, verified locally and packaged for preprod
 
 ## Quick start
 
@@ -21,7 +21,7 @@ Or download a prebuilt bundle from Releases, unzip it, and run `pg setup` (nothi
 
 | Bundle | Contents | Size |
 |---|---|---|
-| `postgreslocal-14.12-win-x64-lite.zip` | PostgreSQL, Control Panel, dbmate | ~70 MB |
+| `postgreslocal-14.12-win-x64-lite.zip` | PostgreSQL, Control Panel | ~60 MB |
 | `postgreslocal-14.12-win-x64.zip` | the same plus pgAdmin 4 | ~320 MB |
 
 Unzip to a short path like `C:\dev\`. Very long paths can hit the Windows 260-character limit.
@@ -48,11 +48,11 @@ pg start | stop | restart | status
 pg psql [db]
 pg ui [--no-browser]       Control Panel
 pg pgadmin                 portable pgAdmin, local server pre-registered
-pg migrate new <name>      db/migrations/<timestamp>_<name>.sql
-pg migrate import [folder] turn plain .sql files into numbered migrations
-pg migrate up | down | status | dump
-pg migrate verify          rebuild from zero, test rollback, check schema drift
-pg migrate status --target preprod
+pg migrate up              run pending db/migrations/*.sql, each once, in filename order
+pg migrate status          applied / pending files
+pg migrate new <name>      new empty db/migrations/<timestamp>_<name>.sql
+pg migrate verify          apply everything to a fresh db, check schema drift
+pg migrate status | up --target preprod
 pg release                 verify + package for preprod in dist/
 pg dump [--db x] | restore <file> [--db x]
 pg reset [--force]         delete and re-create the cluster
@@ -73,24 +73,26 @@ Sign in with `PG_PASSWORD`. The panel only listens on `127.0.0.1`.
   - every change shows its SQL for review before it runs
   - **Network**: allow other machines by IP/CIDR (needs a restart; Windows Firewall rules still need admin)
   - **Export** writes `db/access/roles.sql`, an idempotent file without passwords, for preprod
-- **Migrations**: pending/applied list, apply, roll back, verify, build a release, check preprod status
+- **Migrations**: pending/applied list, apply, verify, build a release, check preprod status
 - **Tools**: open pgAdmin, back up and restore, reset
 
 ## Migrations → preprod
 
 ```
 db/
-  migrations/   one .sql per change (-- migrate:up / -- migrate:down)
+  migrations/   your .sql files, used as-is
   access/       roles.sql from the Control Panel
   schema.sql    generated after each migrate; commit it
 ```
 
-0. Have existing plain `.sql` schema files? Drop them in `db/migrations` and run `pg migrate import`. It numbers them in natural filename order (`2_x` before `10_x`) and adds `-- migrate:up` headers. Check the printed order, then run `pg migrate up`
-1. `pg migrate new add_orders`, write the up/down SQL (pgAdmin's Query Tool helps)
-2. `pg migrate up`, then test locally
-3. `pg migrate verify` applies everything to a scratch database from zero, rolls back and reapplies the newest migration, and fails if `db/schema.sql` differs from a fresh build (catches hand edits)
-4. `pg release` produces `dist/release-<timestamp>.zip` with migrations, schema, roles, `SHA256SUMS` and `APPLY.md`
-5. Put `DATABASE_URL` in `.env.preprod` to compare with `pg migrate status --target preprod`. Writing to preprod always asks for confirmation and never happens automatically
+1. Put your `.sql` files in `db/migrations`. Nothing in them needs to change, and no headers are required
+2. `pg migrate up` runs each file not yet applied through `psql`, in natural filename order (`2_x` before `10_x`, so name files to sort in the order they should run), and records it in a `sql_migrations` table so it never runs twice. Each file runs in its own transaction, except files using `CONCURRENTLY`, `CREATE DATABASE` or `VACUUM`. If a file fails, the earlier ones stay applied; fix it and run `up` again
+3. Add new changes as new files (`pg migrate new add_orders` gives you a timestamped empty file). `pg migrate status` flags any file edited after it was applied, since edits are not re-run
+4. `pg migrate verify` applies every file to a scratch database from zero and fails if `db/schema.sql` differs from that fresh build (catches hand edits)
+5. `pg release` produces `dist/release-<timestamp>.zip` with the files, schema, roles, `apply.sh` (the same runner for Linux/psql), `SHA256SUMS` and `APPLY.md`
+6. Put `DATABASE_URL` in `.env.preprod` to compare with `pg migrate status --target preprod`. Writing to preprod always asks for confirmation and never happens automatically
+
+There is no automatic rollback: restore a backup (`pg dump` / `pg restore`) or add a file that undoes the change.
 
 pgAdmin's **Schema Diff** (Tools menu) can also compare local with preprod.
 
@@ -113,4 +115,4 @@ pgAdmin's **Schema Diff** (Tools menu) can also compare local with preprod.
 
 ## Licenses
 
-MIT, see [LICENSE](LICENSE). Bundled third-party software (PostgreSQL, pgAdmin, dbmate, Python, psycopg, Flask) keeps its own license; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and `licenses/`.
+MIT, see [LICENSE](LICENSE). Bundled third-party software (PostgreSQL, pgAdmin, Python, psycopg, Flask) keeps its own license; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and `licenses/`.

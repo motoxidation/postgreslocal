@@ -7,7 +7,6 @@ The scripts and Control Panel in this repository are MIT licensed (see `LICENSE`
 |---|---|---|---|---|
 | PostgreSQL (EDB Windows binaries) | 14.12 | PostgreSQL License | https://www.postgresql.org | `licenses/PostgreSQL.txt` |
 | pgAdmin 4 (full bundle only) | 8.6 | PostgreSQL License | https://www.pgadmin.org | `licenses/pgAdmin.txt` |
-| dbmate | 2.39.0 | MIT | https://github.com/amacneil/dbmate | `licenses/dbmate.txt` |
 | Python (embeddable) | 3.14.8 | PSF License | https://www.python.org | `runtime/python/<ver>/LICENSE.txt` |
 | Flask, Werkzeug, Jinja2, MarkupSafe, click, itsdangerous | see `panel/requirements.txt` | BSD-3-Clause | https://palletsprojects.com | `*.dist-info/` in `runtime/python/<ver>/Lib/site-packages` |
 | blinker | | MIT | https://github.com/pallets-eco/blinker | same as above |

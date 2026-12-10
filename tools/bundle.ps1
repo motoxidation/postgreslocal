@@ -14,7 +14,7 @@ if (Test-Path "$Root\.env") {
 $v = Get-Content "$Root\config\versions.json" -Raw | ConvertFrom-Json
 $pgadmin = $v.postgres.$pgVersion.pgadmin
 
-$parts = @("runtime\postgres\$pgVersion", "runtime\python\$($v.python.version)", "runtime\dbmate\$($v.dbmate.version)")
+$parts = @("runtime\postgres\$pgVersion", "runtime\python\$($v.python.version)")
 if (-not $Lite) { $parts += "runtime\pgadmin\$pgadmin" }
 foreach ($p in $parts) { if (-not (Test-Path "$Root\$p")) { throw "$p is missing. Run: pg setup$(if ($Lite) { ' --lite' })" } }
 

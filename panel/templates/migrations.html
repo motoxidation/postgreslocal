@@ -16,7 +16,6 @@
   {% else %}<p class="muted">No migrations yet.</p>{% endif %}
   <div class="row">
     {{ btn('up', 'Apply pending', 'primary') }}
-    {{ btn('down', 'Roll back last') }}
     {{ btn('status', 'Status') }}
     {{ btn('verify', 'Verify') }}
   </div>
@@ -27,7 +26,7 @@
 
 <section class="card">
   <h2>Preprod</h2>
-  <p class="muted">Verify rebuilds every migration in a scratch database, tests rollback of the latest one and checks <code>db/schema.sql</code> for drift. Release runs verify, then packages migrations, schema and roles into <code>dist/</code>.</p>
+  <p class="muted">Verify applies every file to a scratch database and checks <code>db/schema.sql</code> for drift. Release runs verify, then packages migrations, schema and roles into <code>dist/</code>.</p>
   <div class="row">
     {{ btn('release', 'Build release', 'primary') }}
     {% if cfg.has_preprod %}{{ btn('preprod-status', 'Preprod status') }}{% else %}<span class="muted small">Add <code>.env.preprod</code> to check preprod status.</span>{% endif %}

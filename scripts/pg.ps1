@@ -43,7 +43,6 @@ $LogDir = "$Root\logs"
 $LogFile = "$LogDir\postgres-$PgMajor.log"
 $PyHome = "$Root\runtime\python\$($Versions.python.version)"
 $Python = "$PyHome\python.exe"
-$Dbmate = "$Root\runtime\dbmate\$($Versions.dbmate.version)\dbmate.exe"
 $PgAdminHome = "$Root\runtime\pgadmin\$($PgInfo.pgadmin)"
 $PgAdminData = "$Root\pgadmin-data"
 $MigrationsDir = "$Root\db\migrations"
@@ -164,13 +163,6 @@ function Install-Python {
     Set-Content -Path $stamp -Value $req -NoNewline
 }
 
-function Install-Dbmate {
-    if (Test-Path $Dbmate) { return }
-    $exe = Get-Artifact $Versions.dbmate
-    New-Dir (Split-Path -Parent $Dbmate)
-    Copy-Item $exe $Dbmate
-}
-
 function Assert-Installed {
     if (-not (Test-Path "$PgBin\postgres.exe")) { throw 'PostgreSQL is not installed. Run: pg setup' }
 }
@@ -265,61 +257,88 @@ function Get-PreprodUrl {
     $pp['DATABASE_URL']
 }
 
-function Invoke-Dbmate([string]$Url, [string[]]$ArgList, [switch]$NoDump, [string]$Schema = $SchemaFile, [switch]$Capture, [switch]$AllowFail) {
-    Install-Dbmate
-    $env:DATABASE_URL = $Url
-    $base = @('--migrations-dir', $MigrationsDir, '--schema-file', $Schema)
-    if ($NoDump) { $base += '--no-dump-schema' }
-    try { Invoke-Exe $Dbmate ($base + $ArgList) -Capture:$Capture -AllowFail:$AllowFail }
-    finally { Remove-Item Env:\DATABASE_URL -ErrorAction SilentlyContinue }
-}
-
 function Get-Opt([string]$Name) {
     $i = [array]::IndexOf($Rest, $Name)
     if ($i -ge 0 -and $i + 1 -lt $Rest.Count) { $Rest[$i + 1] }
 }
 function Test-Flag([string]$Name) { $Rest -contains $Name }
 
-function Get-MigrationFiles { @(Get-ChildItem $MigrationsDir -Filter '*.sql' -ErrorAction SilentlyContinue | Sort-Object Name) }
-
-function Test-HasDown([string]$Path) {
-    $text = [IO.File]::ReadAllText($Path)
-    $i = $text.IndexOf('-- migrate:down')
-    if ($i -lt 0) { return $false }
-    $body = $text.Substring($i).Split("`n") | Select-Object -Skip 1 |
-        Where-Object { $_.Trim() -and -not $_.Trim().StartsWith('--') }
-    [bool]$body
+function Get-MigrationFiles {
+    $natural = { [regex]::Replace($_.Name, '\d+', { param($m) $m.Value.PadLeft(20, '0') }) }
+    @(Get-ChildItem $MigrationsDir -Filter '*.sql' -ErrorAction SilentlyContinue | Sort-Object $natural)
 }
 
-function Import-Migrations([string]$Src) {
-    if (-not (Test-Path $Src -PathType Container)) { throw "Folder not found: $Src" }
-    New-Dir $MigrationsDir
-    $src = (Resolve-Path $Src).Path.TrimEnd('\')
-    $inPlace = $src -eq (Resolve-Path $MigrationsDir).Path.TrimEnd('\')
-    $natural = { [regex]::Replace($_.Name, '\d+', { param($m) $m.Value.PadLeft(10, '0') }) }
-    $files = @(Get-ChildItem $src -Filter '*.sql' | Sort-Object $natural)
-    if ($inPlace) { $files = @($files | Where-Object { $_.Name -notmatch '^\d{14}_' }) }
-    if ($files.Count -eq 0) { Write-Host 'Nothing to import'; return }
-    $existing = @(Get-MigrationFiles | Where-Object { $_.Name -match '^\d{14}_' })
-    $next = 1
-    if ($existing.Count) { $next = [int64]($existing[-1].Name.Substring(0, 14)) + 1 }
-    $utf8 = New-Object Text.UTF8Encoding($false)
-    foreach ($f in $files) {
-        $text = (Get-Content $f.FullName -Raw -Encoding UTF8)
-        if ($null -eq $text) { $text = '' }
-        if ($text -match '(?m)^\s*\\') { Write-Host "  warning: $($f.Name) has psql meta-commands (\...), which dbmate can't run" -ForegroundColor Yellow }
-        if ($text -notmatch '--\s*migrate:up') {
-            $opts = if ($text -match '(?i)\bconcurrently\b|\bcreate\s+database\b|\bvacuum\b') { ' transaction:false' } else { '' }
-            $text = "-- migrate:up$opts`n" + $text.TrimEnd() + "`n`n-- migrate:down`n"
-        }
-        $base = [IO.Path]::GetFileNameWithoutExtension($f.Name) -replace '[^A-Za-z0-9_]+', '_'
-        $name = '{0:D14}_{1}.sql' -f $next, $base
-        [IO.File]::WriteAllText((Join-Path $MigrationsDir $name), ($text -replace "`r`n", "`n"), $utf8)
-        if ($inPlace) { Remove-Item $f.FullName }
-        Write-Host "  $($f.Name) -> $name"
-        $next++
+function Invoke-Psql([string]$Conn, [string[]]$ArgList, [switch]$Capture, [switch]$AllowFail) {
+    Invoke-Exe "$PgBin\psql.exe" (@('-X', '-q', '-v', 'ON_ERROR_STOP=1', '-d', $Conn) + $ArgList) -Capture:$Capture -AllowFail:$AllowFail
+}
+
+function Get-Sha([string]$Path) { (Get-FileHash $Path -Algorithm SHA256).Hash.ToLower() }
+
+function Get-Applied([string]$Conn) {
+    $h = @{}
+    $exists = (Invoke-Psql $Conn @('-Atc', "select to_regclass('sql_migrations') is not null") -Capture) -join ''
+    if ($exists -ne 't') { return $h }
+    foreach ($line in (Invoke-Psql $Conn @('-Atc', 'select filename, checksum from sql_migrations') -Capture)) {
+        if ($line) { $p = $line.Split('|'); $h[$p[0]] = $p[1] }
     }
-    Write-Host "Imported $($files.Count) file(s). Check the order above, then run: pg migrate up"
+    $h
+}
+
+function Invoke-MigrateUp([string]$Conn, [switch]$Quiet) {
+    $files = Get-MigrationFiles
+    Invoke-Psql $Conn @('-c', 'create table if not exists sql_migrations (filename text primary key, checksum text not null, applied_at timestamptz not null default now())') -Capture | Out-Null
+    $applied = Get-Applied $Conn
+    $pending = @($files | Where-Object { -not $applied.ContainsKey($_.Name) })
+    $env:PGCLIENTENCODING = 'UTF8'
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) "pgl-migration-$PID.sql"
+    Push-Location $MigrationsDir
+    try {
+        foreach ($f in $pending) {
+            if (-not $Quiet) { Write-Host "applying $($f.Name)" }
+            $file = $f.FullName
+            $bytes = [IO.File]::ReadAllBytes($file)
+            if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
+                [IO.File]::WriteAllBytes($tmp, $bytes[3..($bytes.Length - 1)])
+                $file = $tmp
+            }
+            $text = [Text.Encoding]::UTF8.GetString($bytes)
+            $record = "insert into sql_migrations (filename, checksum) values ('$($f.Name -replace "'", "''")', '$(Get-Sha $f.FullName)')"
+            $psqlArgs = @('-f', $file, '-c', $record)
+            if ($text -notmatch '(?i)\bconcurrently\b|\bcreate\s+database\b|\bvacuum\b') { $psqlArgs = @('--single-transaction') + $psqlArgs }
+            try { Invoke-Psql $Conn $psqlArgs -Capture | Out-Null }
+            catch { throw "$($f.Name) failed (output above). Fix it and run pg migrate up again; earlier files stay applied." }
+        }
+    }
+    finally {
+        Pop-Location
+        Remove-Item $tmp -ErrorAction SilentlyContinue
+    }
+    if ($Quiet) { return }
+    if ($pending.Count) { Write-Host "Applied $($pending.Count) file(s)" } else { Write-Host 'Up to date' }
+}
+
+function Show-MigrateStatus([string]$Conn) {
+    $files = Get-MigrationFiles
+    $applied = Get-Applied $Conn
+    $done = 0
+    foreach ($f in $files) {
+        if ($applied.ContainsKey($f.Name)) {
+            $done++
+            $note = if ($applied[$f.Name] -ne (Get-Sha $f.FullName)) { '  (changed since it was applied)' } else { '' }
+            Write-Host "[X] $($f.Name)$note"
+        }
+        else { Write-Host "[ ] $($f.Name)" }
+    }
+    foreach ($name in $applied.Keys) {
+        if (-not ($files | Where-Object { $_.Name -eq $name })) { Write-Host "[?] $name  (applied, file missing)" }
+    }
+    Write-Host ''
+    Write-Host "Applied: $done"
+    Write-Host "Pending: $($files.Count - $done)"
+}
+
+function Save-Schema([string]$Db, [string]$Path) {
+    Invoke-Exe "$PgBin\pg_dump.exe" @('--schema-only', '--no-owner', '--no-privileges', '--encoding=UTF8', '-d', $Db, '-f', $Path) -Capture | Out-Null
 }
 
 function Invoke-Verify {
@@ -327,24 +346,15 @@ function Invoke-Verify {
     $files = Get-MigrationFiles
     if ($files.Count -eq 0) { Write-Host 'No migrations to verify'; return $true }
     $vdb = "${AppDb}_verify"
-    $url = Get-DbUrl $vdb
     $tmpSchema = Join-Path ([IO.Path]::GetTempPath()) "schema-verify-$PID.sql"
     $ok = $true
     try {
         Invoke-Exe "$PgBin\dropdb.exe" @('--if-exists', '--force', $vdb) -Capture | Out-Null
         Invoke-Exe "$PgBin\createdb.exe" @($vdb) -Capture | Out-Null
-        Write-Host "1/3 apply all $($files.Count) migrations from scratch"
-        Invoke-Dbmate $url @('up') -NoDump -Capture | Out-Null
-        if (Test-HasDown $files[-1].FullName) {
-            Write-Host "2/3 rollback + reapply $($files[-1].Name)"
-            Invoke-Dbmate $url @('rollback') -NoDump -Capture | Out-Null
-            Invoke-Dbmate $url @('up') -NoDump -Capture | Out-Null
-        }
-        else {
-            Write-Host "2/3 skipped: $($files[-1].Name) has no migrate:down" -ForegroundColor Yellow
-        }
-        Write-Host '3/3 compare schema with db\schema.sql'
-        Invoke-Dbmate $url @('dump') -Schema $tmpSchema -Capture | Out-Null
+        Write-Host "1/2 apply all $($files.Count) file(s) to a fresh database"
+        Invoke-MigrateUp $vdb -Quiet | Out-Null
+        Write-Host '2/2 compare schema with db\schema.sql'
+        Save-Schema $vdb $tmpSchema
         if (-not (Test-Path $SchemaFile)) {
             Write-Host '  db\schema.sql missing, run: pg migrate up' -ForegroundColor Yellow
             $ok = $false
@@ -358,7 +368,7 @@ function Invoke-Verify {
                     $side = if ($_.SideIndicator -eq '<=') { '  schema.sql ' } else { '  fresh      ' }
                     Write-Host "$side $($_.InputObject)"
                 }
-                Write-Host '  If you edited the local db by hand, write a migration for it. If migrations are not applied locally, run: pg migrate up'
+                Write-Host '  If you edited the local db by hand, add a migration for it. If files are not applied locally, run: pg migrate up'
             }
         }
     }
@@ -378,32 +388,35 @@ function Invoke-Migrate {
     if ($sub -eq 'new') {
         if ($Rest.Count -lt 2) { throw 'Usage: pg migrate new <name>' }
         New-Dir $MigrationsDir
-        Invoke-Dbmate (Get-DbUrl $AppDb) @('new', $Rest[1]) -NoDump
+        $file = "$(Get-Date -Format 'yyyyMMddHHmmss')_$($Rest[1]).sql"
+        Set-Content "$MigrationsDir\$file" "-- $($Rest[1])" -Encoding ASCII
+        Write-Host "Created db\migrations\$file"
         return
     }
-    if ($sub -eq 'import') {
-        $from = if ($Rest.Count -gt 1) { $Rest[1] } else { $MigrationsDir }
-        Import-Migrations $from
-        return
+    if ($sub -in 'down', 'rollback') {
+        throw "Plain SQL files can't be rolled back automatically. Restore a backup (pg restore) or add a new file that undoes the change."
     }
     if ($sub -eq 'verify') { if (-not (Invoke-Verify)) { exit 1 }; return }
     if ($target) {
-        $url = Get-PreprodUrl
-        if ($sub -in 'up', 'rollback', 'down') {
-            $answer = Read-Host "Type 'preprod' to run '$sub' against preprod"
-            if ($answer -ne 'preprod') { throw 'Cancelled' }
+        $conn = Get-PreprodUrl
+        'PGHOST', 'PGPORT', 'PGUSER', 'PGPASSWORD' | ForEach-Object { Remove-Item "Env:\$_" -ErrorAction SilentlyContinue }
+        switch ($sub) {
+            'status' { Show-MigrateStatus $conn }
+            'up' {
+                $answer = Read-Host "Type 'preprod' to apply pending files to preprod"
+                if ($answer -ne 'preprod') { throw 'Cancelled' }
+                Invoke-MigrateUp $conn
+            }
+            default { throw "Use status or up with --target preprod" }
         }
-        $dbArgs = if ($sub -eq 'down') { @('rollback') } else { @($sub) }
-        Invoke-Dbmate $url $dbArgs -NoDump
         return
     }
     Assert-Running
     switch ($sub) {
-        'up' { Invoke-Dbmate (Get-DbUrl $AppDb) @('up') }
-        { $_ -in 'down', 'rollback' } { Invoke-Dbmate (Get-DbUrl $AppDb) @('rollback') }
-        'status' { Invoke-Dbmate (Get-DbUrl $AppDb) @('status') -NoDump -AllowFail }
-        'dump' { Invoke-Dbmate (Get-DbUrl $AppDb) @('dump') }
-        default { throw "Unknown migrate command '$sub'. Use: new, up, down, status, verify, dump" }
+        'up' { Invoke-MigrateUp $AppDb; Save-Schema $AppDb $SchemaFile }
+        'status' { Show-MigrateStatus $AppDb }
+        'dump' { Save-Schema $AppDb $SchemaFile; Write-Host 'Wrote db\schema.sql' }
+        default { throw "Unknown migrate command '$sub'. Use: new, up, status, verify, dump" }
     }
 }
 
@@ -418,27 +431,25 @@ function New-Release {
     $files | Copy-Item -Destination "$out\db\migrations"
     if (Test-Path $SchemaFile) { Copy-Item $SchemaFile "$out\db\schema.sql" }
     if (Test-Path "$Root\db\access\roles.sql") { Copy-Item "$Root\db\access\roles.sql" "$out\db\roles.sql" }
-    if (Test-Path "$Root\.env.preprod") {
-        $pending = Invoke-Dbmate (Get-PreprodUrl) @('status') -NoDump -Capture -AllowFail
-        Set-Content "$out\preprod-status.txt" $pending
-    }
+    Copy-Item "$Root\tools\apply.sh" "$out\apply.sh"
     $apply = @(
         "# $name",
         '',
-        "Built from $($files.Count) migration(s), tested on PostgreSQL $PgVersion.",
+        "$($files.Count) migration file(s), tested on PostgreSQL $PgVersion.",
         '',
         '## Apply',
         '',
+        'Needs psql. Each file in db/migrations runs once, in natural filename order, and is recorded in `sql_migrations`.',
+        '',
         '```',
-        'dbmate --url "$DATABASE_URL" --migrations-dir db/migrations --no-dump-schema status',
-        'dbmate --url "$DATABASE_URL" --migrations-dir db/migrations --no-dump-schema up',
+        'DATABASE_URL="postgres://user:pass@host:5432/db" ./apply.sh',
         '```',
         '',
-        'Only pending migrations are applied; dbmate tracks versions in `schema_migrations`.',
+        'Or from postgreslocal with `.env.preprod` set: `pg migrate up --target preprod`.',
         ''
     )
     if (Test-Path "$out\db\roles.sql") {
-        $apply += @('## Access', '', 'Run as a superuser or CREATEROLE user, then set passwords per environment:', '',
+        $apply += @('## Access', '', 'Run after migrations as a superuser or CREATEROLE user, then set passwords per environment:', '',
             '```', 'psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/roles.sql', '```', '')
     }
     Set-Content "$out\APPLY.md" $apply
@@ -533,7 +544,6 @@ function Reset-Cluster {
 function Invoke-Setup {
     if ($Root -match 'OneDrive') { Write-Host 'warning: this folder is synced by OneDrive, which can lock database files' -ForegroundColor Yellow }
     Install-Postgres
-    Install-Dbmate
     Install-Python
     if (-not (Test-Flag '--lite')) { Install-PgAdmin }
     Initialize-Cluster
@@ -556,11 +566,11 @@ usage: pg <command>
   psql [db]               open psql
   ui [--no-browser]       Control Panel
   pgadmin                 launch pgAdmin
-  migrate new <name>      new migration file
-  migrate import [folder] number plain .sql files and add migrate headers
-  migrate up | down | status | dump
-  migrate verify          rebuild from scratch in a scratch db and check drift
-  migrate status --target preprod
+  migrate up              run pending db\migrations\*.sql files, each once, in filename order
+  migrate status          list applied / pending files
+  migrate new <name>      new empty .sql file
+  migrate verify          apply everything to a fresh db and check drift
+  migrate status | up --target preprod
   release [--skip-verify] verify + package migrations for preprod
   dump [--db name]        pg_dump to backups\
   restore <file> [--db]   pg_restore

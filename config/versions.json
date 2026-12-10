@@ -17,11 +17,5 @@
     "url": "https://bootstrap.pypa.io/pip/zipapp/pip-26.3.1.pyz",
     "file": "pip-26.3.1.pyz",
     "sha256": "a1e3e6878955272f7daf728958b7a7f63b0439e5e1197c42aa5c1f0424eacf29"
-  },
-  "dbmate": {
-    "version": "2.39.0",
-    "url": "https://github.com/amacneil/dbmate/releases/download/v2.39.0/dbmate-windows-amd64.exe",
-    "file": "dbmate-2.39.0-windows-amd64.exe",
-    "sha256": "749b5263f0abd2c7767413890f58c1712ab450558fd8c09a9f9f4affb958398a"
   }
 }
