@@ -36,7 +36,14 @@ foreach ($f in 'pg.cmd', 'README.md', 'PLAN.md', '.env.example', '.env.preprod.e
 foreach ($p in $parts) { Copy-Tree "$Root\$p" "$stage\$p" }
 
 Write-Host "Compressing $name.zip"
-[IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip, [IO.Compression.CompressionLevel]::Optimal, $true)
+$z = [IO.Compression.ZipFile]::Open($zip, 'Create')
+try {
+    Get-ChildItem $stage -Recurse -File | ForEach-Object {
+        $rel = "$name/" + ($_.FullName.Substring($stage.Length + 1) -replace '\\', '/')
+        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, $_.FullName, $rel, 'Optimal')
+    }
+}
+finally { $z.Dispose() }
 Remove-Item $stage -Recurse -Force
 $mb = [math]::Round((Get-Item $zip).Length / 1MB)
 Write-Host "Bundle: dist\$name.zip ($mb MB)"
