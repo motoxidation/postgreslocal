@@ -4,10 +4,10 @@
   <h1>postgreslocal</h1>
   <p class="muted">Sign in with the superuser password from <code>.env</code>.</p>
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
-  <form method="post">
+  <form method="post" class="stack">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label>Password <input type="password" name="password" autofocus required></label>
-    <button>Sign in</button>
+    <button class="primary">Sign in</button>
   </form>
 </section>
 {% endblock %}

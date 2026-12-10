@@ -16,7 +16,12 @@ nav a { color: var(--fg); text-decoration: none; padding: 6px 10px; border-radiu
 nav a.active, nav a:hover { background: var(--code); }
 main { max-width: 1100px; margin: 0 auto; padding: 16px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin-bottom: 16px; overflow-x: auto; }
-.card.narrow { max-width: 380px; margin: 10vh auto; }
+.card.narrow { max-width: 360px; margin: 14vh auto; padding: 28px; }
+.card.narrow h1 { margin-bottom: 4px; }
+.card.narrow p { margin: 0 0 20px; }
+.stack { display: flex; flex-direction: column; gap: 14px; }
+.stack label { display: flex; font-size: 13px; gap: 6px; }
+.stack input, .stack button { width: 100%; padding: 9px 12px; }
 .card.warn { border-color: var(--warn); }
 .card.confirm { border-color: var(--accent); }
 h1, h2 { margin: 0 0 12px; font-size: 18px; }
