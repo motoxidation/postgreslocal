@@ -10,9 +10,9 @@ jobs:
   smoke:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: downloads
           key: downloads-${{ hashFiles('config/versions.json') }}
@@ -55,9 +55,9 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: downloads
           key: downloads-${{ hashFiles('config/versions.json') }}
