@@ -444,6 +444,7 @@ function Start-Panel {
     $panelArgs = @("$Root\panel\app.py")
     if (-not (Test-Flag '--no-browser')) { $panelArgs += '--open' }
     & $Python @panelArgs
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }
 
 function Invoke-Dump {

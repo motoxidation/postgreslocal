@@ -5,11 +5,14 @@ import threading
 import time
 import webbrowser
 from functools import wraps
+from pathlib import Path
 
-from flask import Flask, abort, redirect, render_template, request, session, url_for
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import access
-from core import ROOT, cfg, is_running, query, run_pg, tail
+from flask import Flask, abort, redirect, render_template, request, session, url_for  # noqa: E402
+
+import access  # noqa: E402
+from core import ROOT, cfg, is_running, query, run_pg, tail  # noqa: E402
 
 app = Flask(__name__)
 app.secret_key = secrets.token_bytes(32)
