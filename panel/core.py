@@ -1,3 +1,4 @@
+import json
 import re
 import subprocess
 from pathlib import Path
@@ -18,10 +19,40 @@ def read_env(path):
     return env
 
 
+def pg_versions():
+    """Listed postgres versions, newest first."""
+    listed = json.loads((ROOT / "config" / "versions.json").read_text(encoding="utf-8"))["postgres"]
+    return sorted(listed, key=lambda v: [int(x) for x in v.split(".")], reverse=True)
+
+
+def resolve_version(want):
+    """'18' means the newest 18.x listed, like pg.ps1."""
+    listed = pg_versions()
+    if want in listed:
+        return want
+    return next((v for v in listed if v.split(".")[0] == want), want)
+
+
+def version_rows():
+    rows = []
+    for v in pg_versions():
+        major = v.split(".")[0]
+        rows.append({
+            "version": v,
+            "installed": (ROOT / "runtime" / "postgres" / v / "bin" / "postgres.exe").exists(),
+            "cluster": (ROOT / "data" / major / "PG_VERSION").exists(),
+            "selected": v == cfg.version,
+        })
+    return rows
+
+
 class Config:
     def __init__(self):
+        self.load()
+
+    def load(self):
         e = read_env(ROOT / ".env")
-        self.version = e.get("PG_VERSION") or "14.12"
+        self.version = resolve_version(e.get("PG_VERSION") or "14.12")
         self.major = self.version.split(".")[0]
         self.port = int(e.get("PG_PORT") or 5432)
         self.superuser = e.get("PG_SUPERUSER") or "postgres"

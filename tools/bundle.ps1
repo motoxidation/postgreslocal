@@ -12,7 +12,15 @@ if (Test-Path "$Root\.env") {
     if ($line) { $pgVersion = ($line -split '=', 2)[1].Trim() }
 }
 $v = Get-Content "$Root\config\versions.json" -Raw | ConvertFrom-Json
+# same rules as pg.ps1: "18" means the newest 18.x, and versions without pgAdmin borrow the newest one that has it
+$all = @($v.postgres.PSObject.Properties.Name | Sort-Object { [version]$_ } -Descending)
+if ($all -notcontains $pgVersion) {
+    $hit = $all | Where-Object { $_.Split('.')[0] -eq $pgVersion } | Select-Object -First 1
+    if (-not $hit) { throw "PostgreSQL $pgVersion is not listed in config\versions.json" }
+    $pgVersion = $hit
+}
 $pgadmin = $v.postgres.$pgVersion.pgadmin
+if (-not $pgadmin) { $pgadmin = ($all | ForEach-Object { $v.postgres.$_.pgadmin } | Where-Object { $_ } | Select-Object -First 1) }
 
 $parts = @("runtime\postgres\$pgVersion", "runtime\python\$($v.python.version)")
 if (-not $Lite) { $parts += "runtime\pgadmin\$pgadmin" }

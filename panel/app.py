@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from flask import Flask, abort, redirect, render_template, request, session, url_for  # noqa: E402
 
 import access  # noqa: E402
-from core import ROOT, cfg, is_running, query, run_pg, tail  # noqa: E402
+from core import ROOT, cfg, is_running, pg_versions, query, run_pg, tail, version_rows  # noqa: E402
 
 app = Flask(__name__)
 app.secret_key = secrets.token_bytes(32)
@@ -98,7 +98,19 @@ def server():
             info = {"version": row[0], "started": row[1], "uptime": str(row[2]).split(".")[0]}
         except Exception as e:
             info = {"error": str(e)}
-    return render_template("server.html", info=info, log=tail(cfg.log))
+    return render_template("server.html", info=info, log=tail(cfg.log), versions=version_rows())
+
+
+@app.post("/server/use")
+@login_required
+def server_use():
+    version = request.form.get("version", "")
+    if version not in pg_versions():
+        abort(400)
+    ok, out = run_pg("use", version)
+    cfg.load()
+    set_result(ok, f"switch to {version}: {'ok' if ok else 'failed'}", out)
+    return back("server")
 
 
 @app.post("/server/<action>")

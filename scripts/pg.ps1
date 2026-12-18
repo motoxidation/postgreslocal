@@ -24,8 +24,6 @@ if (-not (Test-Path "$Root\.env")) { Copy-Item "$Root\.env.example" "$Root\.env"
 $Cfg = Read-EnvFile "$Root\.env"
 function Get-Cfg([string]$Key, [string]$Default) { if ($Cfg[$Key]) { $Cfg[$Key] } else { $Default } }
 
-$PgVersion = Get-Cfg 'PG_VERSION' '14.12'
-$PgMajor = $PgVersion.Split('.')[0]
 $Port = Get-Cfg 'PG_PORT' '5432'
 $SuperUser = Get-Cfg 'PG_SUPERUSER' 'postgres'
 $Password = Get-Cfg 'PG_PASSWORD' 'postgres'
@@ -33,26 +31,52 @@ $AppDb = Get-Cfg 'APP_DB' 'app'
 $PanelPort = Get-Cfg 'PANEL_PORT' '8432'
 
 $Versions = Get-Content "$Root\config\versions.json" -Raw | ConvertFrom-Json
-$PgInfo = $Versions.postgres.$PgVersion
-if (-not $PgInfo) { throw "PG_VERSION $PgVersion is not listed in config\versions.json" }
-
-$PgHome = "$Root\runtime\postgres\$PgVersion"
-$PgBin = "$PgHome\bin"
-$DataDir = "$Root\data\$PgMajor"
 $LogDir = "$Root\logs"
-$LogFile = "$LogDir\postgres-$PgMajor.log"
 $PyHome = "$Root\runtime\python\$($Versions.python.version)"
 $Python = "$PyHome\python.exe"
-$PgAdminHome = "$Root\runtime\pgadmin\$($PgInfo.pgadmin)"
-$PgAdminData = "$Root\pgadmin-data"
 $MigrationsDir = "$Root\db\migrations"
 $SchemaFile = "$Root\db\schema.sql"
+
+# listed postgres versions, newest first
+function Get-PgVersions { @($Versions.postgres.PSObject.Properties.Name | Sort-Object { [version]$_ } -Descending) }
+
+# "18" picks the newest 18.x listed; "18.4" must be listed exactly
+function Resolve-PgVersion([string]$Want) {
+    $all = Get-PgVersions
+    if ($all -contains $Want) { return $Want }
+    $hit = $all | Where-Object { $_.Split('.')[0] -eq $Want } | Select-Object -First 1
+    if ($hit) { return $hit }
+    throw "PostgreSQL $Want is not listed in config\versions.json (listed: $($all -join ', '))"
+}
+
+# the zip that carries pgAdmin; EDB stopped shipping it in the 19 zips, so those borrow the newest one that has it
+function Get-PgAdminInfo([string]$Ver) {
+    if ($Versions.postgres.$Ver.pgadmin) { return $Versions.postgres.$Ver }
+    foreach ($v in Get-PgVersions) { if ($Versions.postgres.$v.pgadmin) { return $Versions.postgres.$v } }
+    throw 'No version in config\versions.json comes with pgAdmin'
+}
+
+function Set-PgVersion([string]$Ver) {
+    $script:PgVersion = Resolve-PgVersion $Ver
+    $script:PgMajor = $PgVersion.Split('.')[0]
+    $script:PgInfo = $Versions.postgres.$PgVersion
+    $script:PgHome = "$Root\runtime\postgres\$PgVersion"
+    $script:PgBin = "$PgHome\bin"
+    $script:DataDir = "$Root\data\$PgMajor"
+    $script:LogFile = "$LogDir\postgres-$PgMajor.log"
+    $script:PgAdminInfo = Get-PgAdminInfo $PgVersion
+    $script:PgAdminHome = "$Root\runtime\pgadmin\$($PgAdminInfo.pgadmin)"
+    # pgAdmin upgrades its settings db in place and can't go back, so each pgAdmin version keeps its own
+    $script:PgAdminData = "$Root\pgadmin-data\$($PgAdminInfo.pgadmin)"
+    $env:PATH = "$PgBin;$env:PATH"
+}
+
+Set-PgVersion (Get-Cfg 'PG_VERSION' '14.12')
 
 $env:PGHOST = '127.0.0.1'
 $env:PGPORT = $Port
 $env:PGUSER = $SuperUser
 $env:PGPASSWORD = $Password
-$env:PATH = "$PgBin;$env:PATH"
 
 function Invoke-Exe([string]$Exe, [string[]]$ArgList, [switch]$Capture, [switch]$AllowFail) {
     $old = $ErrorActionPreference
@@ -139,8 +163,8 @@ function Install-Postgres {
 
 function Install-PgAdmin {
     if (Test-Path "$PgAdminHome\runtime\pgAdmin4.exe") { return }
-    $zip = Get-Artifact $PgInfo
-    Write-Host "Extracting pgAdmin $($PgInfo.pgadmin) (takes a minute)"
+    $zip = Get-Artifact $PgAdminInfo
+    Write-Host "Extracting pgAdmin $($PgAdminInfo.pgadmin) (takes a minute)"
     Expand-ZipPart $zip 'pgsql/pgAdmin 4/' $PgAdminHome
 }
 
@@ -339,6 +363,10 @@ function Show-MigrateStatus([string]$Conn) {
 
 function Save-Schema([string]$Db, [string]$Path) {
     Invoke-Exe "$PgBin\pg_dump.exe" @('--schema-only', '--no-owner', '--no-privileges', '--encoding=UTF8', '-d', $Db, '-f', $Path) -Capture | Out-Null
+    # newer pg_dump writes a random \restrict key on every run, and the version lines change with each switch;
+    # drop both so the file only changes when the schema does
+    $lines = [IO.File]::ReadAllLines($Path) | Where-Object { $_ -notmatch '^\\(un)?restrict |^-- Dumped (from database|by pg_dump) version' }
+    [IO.File]::WriteAllLines($Path, [string[]]$lines)
 }
 
 function Invoke-Verify {
@@ -466,7 +494,7 @@ function Write-PgAdminServers {
     $pass = "$PgAdminData\pgpass"
     Set-Content $pass "127.0.0.1:${Port}:*:${SuperUser}:$($Password -replace '([:\\])', '\$1')" -NoNewline -Encoding ASCII
     $servers = @{ Servers = @{ '1' = @{
-                Name = "local $PgVersion :$Port"; Group = 'postgreslocal'; Host = '127.0.0.1'; Port = [int]$Port
+                Name = "local :$Port"; Group = 'postgreslocal'; Host = '127.0.0.1'; Port = [int]$Port
                 MaintenanceDB = 'postgres'; Username = $SuperUser; SSLMode = 'disable'
             }
         }
@@ -478,6 +506,13 @@ function Write-PgAdminServers {
 
 function Start-PgAdmin {
     Install-PgAdmin
+    # settings from before per-version folders all belong to 8.6, the only pgAdmin back then
+    $old = "$Root\pgadmin-data"
+    if ((Test-Path "$old\roaming") -and -not (Test-Path "$old\8.6")) {
+        New-Dir "$old\8.6"
+        Get-ChildItem $old -Force | Where-Object { $_.Name -in 'roaming', 'local', 'pgpass', 'servers.json' -or $_.Name -like '.servers-*' } |
+            Move-Item -Destination "$old\8.6"
+    }
     New-Dir "$PgAdminData\roaming"; New-Dir "$PgAdminData\local"
     $env:APPDATA = "$PgAdminData\roaming"
     $env:LOCALAPPDATA = "$PgAdminData\local"
@@ -550,6 +585,42 @@ function Invoke-Setup {
     Write-Host 'Setup done. Next: pg start'
 }
 
+function Show-Versions {
+    foreach ($v in Get-PgVersions) {
+        $mark = if ($v -eq $PgVersion) { '*' } else { ' ' }
+        $installed = if (Test-Path "$Root\runtime\postgres\$v\bin\postgres.exe") { 'installed' } else { 'not installed' }
+        $cluster = if (Test-Path "$Root\data\$($v.Split('.')[0])\PG_VERSION") { "data\$($v.Split('.')[0])" } else { 'no cluster' }
+        Write-Host ("{0} {1,-7} {2,-14} {3}" -f $mark, $v, $installed, $cluster)
+    }
+    Write-Host ''
+    Write-Host '* = selected. Switch with: pg use <version>'
+}
+
+function Set-EnvValue([string]$Key, [string]$Value) {
+    $path = "$Root\.env"
+    $lines = @(Get-Content $path)
+    $found = $false
+    $lines = @($lines | ForEach-Object {
+            if ($_ -match "^\s*$Key\s*=") { $found = $true; "$Key=$Value" } else { $_ }
+        })
+    if (-not $found) { $lines += "$Key=$Value" }
+    Set-Content $path $lines -Encoding ASCII
+}
+
+function Use-Version {
+    if ($Rest.Count -lt 1) { Show-Versions; throw 'Usage: pg use <version>, for example: pg use 18' }
+    $target = Resolve-PgVersion $Rest[0]
+    if ($target -eq $PgVersion) { Write-Host "Already on PostgreSQL $PgVersion"; return }
+    $wasRunning = (Test-Path "$PgBin\pg_ctl.exe") -and (Test-Running)
+    if ($wasRunning) { Write-Host "Stopping PostgreSQL $PgVersion"; Stop-Server }
+    Set-PgVersion $target
+    Set-EnvValue 'PG_VERSION' $PgVersion
+    Write-Host "Selected PostgreSQL $PgVersion (data\$PgMajor)"
+    Install-Postgres
+    Initialize-Cluster
+    if ($wasRunning) { Start-Server }
+}
+
 function Show-Env {
     Write-Host "`$env:PATH = `"$PgBin;`$env:PATH`""
     Write-Host "`$env:PGHOST = '127.0.0.1'; `$env:PGPORT = '$Port'; `$env:PGUSER = '$SuperUser'; `$env:PGPASSWORD = '$Password'"
@@ -563,6 +634,8 @@ usage: pg <command>
   setup [--lite]          download, verify and extract everything, init cluster
   init                    create the cluster (data dir)
   start | stop | restart | status
+  versions                list the PostgreSQL versions you can use
+  use <version>           switch version (pg use 18), installs it if needed
   psql [db]               open psql
   ui [--no-browser]       Control Panel
   pgadmin                 launch pgAdmin
@@ -587,6 +660,8 @@ switch ($Command) {
     'stop' { Stop-Server }
     'restart' { Stop-Server; Start-Server }
     'status' { Show-Status }
+    'versions' { Show-Versions }
+    'use' { Use-Version }
     'psql' {
         Assert-Running
         $db = if ($Rest.Count -gt 0) { $Rest[0] } else { $AppDb }

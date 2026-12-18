@@ -9,16 +9,22 @@ on:
 jobs:
   smoke:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: ['14', '18', '19']
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/cache@v6
         with:
           path: downloads
-          key: downloads-${{ hashFiles('config/versions.json') }}
+          key: downloads-${{ matrix.pg }}-${{ hashFiles('config/versions.json') }}
 
       - name: Setup
-        run: .\pg.cmd setup --lite
+        run: |
+          .\pg.cmd use ${{ matrix.pg }}; if ($LASTEXITCODE) { exit 1 }
+          .\pg.cmd setup --lite; if ($LASTEXITCODE) { exit 1 }
 
       - name: Start
         run: .\pg.cmd start
@@ -64,9 +70,13 @@ jobs:
 
       - name: Build bundles
         run: |
-          .\pg.cmd setup; if ($LASTEXITCODE) { exit 1 }
-          .\pg.cmd bundle --lite; if ($LASTEXITCODE) { exit 1 }
-          .\pg.cmd bundle; if ($LASTEXITCODE) { exit 1 }
+          $versions = (Get-Content config/versions.json -Raw | ConvertFrom-Json).postgres.PSObject.Properties.Name
+          foreach ($v in $versions) {
+            .\pg.cmd use $v; if ($LASTEXITCODE) { exit 1 }
+            .\pg.cmd setup; if ($LASTEXITCODE) { exit 1 }
+            .\pg.cmd bundle --lite; if ($LASTEXITCODE) { exit 1 }
+            .\pg.cmd bundle; if ($LASTEXITCODE) { exit 1 }
+          }
 
       - name: Publish
         env:

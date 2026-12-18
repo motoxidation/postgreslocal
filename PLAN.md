@@ -2,7 +2,7 @@
 
 A portable, no-admin PostgreSQL dev environment for Windows, made of four parts:
 
-1. **PostgreSQL 14.12**, run from a plain folder (no installer, no service)
+1. **PostgreSQL 14.12, 18.4 or 19.0** (switch with `pg use`), run from a plain folder (no installer, no service)
 2. **Control Panel**: a small local web UI to start and stop the server, manage access (users, roles, grants, network rules) and run migrations
 3. **pgAdmin 4**, bundled and portable, for browsing data, running queries, ERDs and Schema Diff
 4. **A migrations workflow** that checks SQL locally and packages a release for **preprod**
@@ -19,7 +19,7 @@ The whole thing ships as a single folder or zip. You can copy it anywhere and ru
 | 4. Migrations | Done. verify catches drift and broken rollbacks |
 | 5. Control Panel | Done |
 | 6. Bundle and release | Done. CI smoke test on push, bundles attached on `v*` tags |
-| 7. Version upgrades | **Not started** |
+| 7. Version upgrades | Partly done. `pg use` switches between listed versions, each with its own data dir. Moving data across majors is still dump/restore by hand |
 
 Spike findings:
 - The EDB zip doesn't ship the VC++ runtime DLLs. The embeddable Python and pgAdmin each ship their own copies, but Postgres relies on the system copy, which Windows 10/11 normally has. Check this on a clean VM before rollout.
@@ -205,6 +205,13 @@ Build in this order: auth and Server page → **Access** (roles, templates, gran
 `tools/bundle.ps1` builds the lite and full zips. A GitHub Actions workflow on `windows-latest` builds them and attaches them to a Release. A smoke test runs setup, start, migrate verify and stop inside CI.
 
 ### Phase 7: Version upgrades
+Done so far:
+- `pg use <version>` / `pg versions`, plus a dropdown on the Panel's Server page. 18.4 and 19.0 are listed next to 14.12
+- 19.0's EDB zip has no pgAdmin, so it borrows pgAdmin 9.15 from the 18.4 zip. pgAdmin settings are kept per pgAdmin version because pgAdmin upgrades its settings db in place
+- pg_dump 17.6+/18+ writes a random `estrict` key into every dump. `schema.sql` drops it, and the "Dumped from/by version" lines, so verify only flags real schema changes, even across versions
+- 18+ `initdb` turns data checksums on by default. Fine for new clusters, but `pg_upgrade` from 14 would need `--no-data-checksums` on the new cluster
+
+Still open:
 - **Minor** (14.12 → 14.x): add the new version to `versions.json`, stop, run `setup` (downloads only the binaries), start. Same `data/14/`.
 - **Major** (14 → 16/17/18): `pg.cmd upgrade --to <ver>` runs `initdb` for a new `data/<major>/` with the same settings, then `pg_upgrade --copy` (keeps the old cluster for rollback), then `vacuumdb --analyze-in-stages`. `pg_dumpall` is the fallback.
 - **Match whatever preprod runs.** Each Release can be built per PG major.

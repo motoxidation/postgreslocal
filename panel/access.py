@@ -184,7 +184,7 @@ def list_users():
     return query("""
         select r.rolname, r.rolcanlogin, r.rolsuper, r.rolcreatedb, r.rolcreaterole,
                r.rolvaliduntil, r.rolconnlimit,
-               coalesce(array_agg(g.rolname order by g.rolname) filter (where g.rolname is not null), '{}')
+               coalesce(array_agg(distinct g.rolname order by g.rolname) filter (where g.rolname is not null), '{}')
         from pg_roles r
         left join pg_auth_members m on m.member = r.oid
         left join pg_roles g on g.oid = m.roleid

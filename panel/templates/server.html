@@ -20,6 +20,19 @@
   {% endif %}
 </section>
 <section class="card">
+  <h2>Version</h2>
+  <form method="post" action="{{ url_for('server_use') }}" class="row">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <select name="version">
+      {% for v in versions %}
+      <option value="{{ v.version }}" {{ 'selected' if v.selected }}>PostgreSQL {{ v.version }}{{ '' if v.installed else ' (not downloaded)' }}{{ ' · has data' if v.cluster else '' }}</option>
+      {% endfor %}
+    </select>
+    <button>Switch</button>
+  </form>
+  <p class="muted small">Each major version keeps its own data in <code>data/&lt;major&gt;</code>, so switching doesn't touch the other one. To bring data across, back up on the old version (Tools) and restore on the new one. A version that isn't downloaded yet is fetched first (~350 MB).</p>
+</section>
+<section class="card">
   <h2>Log</h2>
   <pre class="log">{{ log or 'No log yet' }}</pre>
 </section>

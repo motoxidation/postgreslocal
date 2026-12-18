@@ -1,8 +1,9 @@
 # postgreslocal
 
-Portable PostgreSQL 14.12 for local development on Windows, with no installer and no admin rights.
+Portable PostgreSQL (14, 18 or 19) for local development on Windows, with no installer and no admin rights.
 
 - **PostgreSQL** runs from a plain folder as your user (no service, no registry)
+- **Pick your version**: `pg use 18` switches between PostgreSQL 14.12, 18.4 and 19.0; each keeps its own data
 - **Control Panel**, a local web UI: start/stop, users and access, network rules, migrations, backups
 - **pgAdmin 4**, bundled and portable (its settings live inside the folder)
 - **Migrations**: drop plain `.sql` files in a folder; each runs once, in order, verified locally and packaged for preprod
@@ -21,8 +22,10 @@ Or download a prebuilt bundle from Releases, unzip it, and run `pg setup` (nothi
 
 | Bundle | Contents | Size |
 |---|---|---|
-| `postgreslocal-14.12-win-x64-lite.zip` | PostgreSQL, Control Panel | ~60 MB |
-| `postgreslocal-14.12-win-x64.zip` | the same plus pgAdmin 4 | ~320 MB |
+| `postgreslocal-<version>-win-x64-lite.zip` | PostgreSQL, Control Panel | ~60 MB |
+| `postgreslocal-<version>-win-x64.zip` | the same plus pgAdmin 4 | ~320 MB |
+
+There is one pair per PostgreSQL version.
 
 Unzip to a short path like `C:\dev\`. Very long paths can hit the Windows 260-character limit.
 
@@ -34,7 +37,7 @@ Connect with `postgresql://postgres:postgres@127.0.0.1:5432/app`.
 
 | Key | Default | |
 |---|---|---|
-| `PG_VERSION` | `14.12` | must be listed in `config/versions.json` |
+| `PG_VERSION` | `14.12` | must be listed in `config/versions.json`. A major alone (`18`) means the newest 18.x listed. `pg use` sets it for you |
 | `PG_PORT` | `5432` | change it to run next to another Postgres |
 | `PG_SUPERUSER` / `PG_PASSWORD` | `postgres` / `postgres` | used by `pg init` and the Control Panel login |
 | `APP_DB` | `app` | created on start, the target for migrations |
@@ -45,6 +48,8 @@ Connect with `postgresql://postgres:postgres@127.0.0.1:5432/app`.
 ```
 pg setup [--lite]          download, verify, extract, init (--lite skips pgAdmin)
 pg start | stop | restart | status
+pg versions                list versions, which are installed, which have data
+pg use <version>           switch version (pg use 18), downloads and inits it if needed
 pg psql [db]
 pg ui [--no-browser]       Control Panel
 pg pgadmin                 portable pgAdmin, local server pre-registered
@@ -62,11 +67,31 @@ pg bundle [--lite]         build a portable zip in dist/
 
 From PowerShell, use `.\pg`.
 
+## Switching versions
+
+```
+pg versions
+pg use 18
+```
+
+| Version | pgAdmin |
+|---|---|
+| 14.12 | 8.6 (comes in its zip) |
+| 18.4 | 9.15 (comes in its zip) |
+| 19.0 | 9.15, borrowed from the 18.4 zip (EDB stopped putting pgAdmin in the 19 zips) |
+
+- `pg use` stops the server, saves the choice in `.env`, downloads and unpacks the version if needed, and creates its cluster. If the server was running, the new one starts
+- Each major has its own data folder (`data/14`, `data/18`, `data/19`). Switching never touches the other folders, so you can switch back any time
+- Data doesn't move by itself. To carry it over: `pg dump` on the old version, `pg use 18`, then `pg restore <file>`. Or just `pg migrate up` on the new one
+- Only one version runs at a time, on `PG_PORT`
+- The Control Panel's Server page has the same switch as a dropdown
+- To add a version, add its EDB zip URL and SHA256 to `config/versions.json`
+
 ## Control Panel
 
 Sign in with `PG_PASSWORD`. The panel only listens on `127.0.0.1`.
 
-- **Server**: start/stop/restart, version, uptime, server log
+- **Server**: start/stop/restart, switch PostgreSQL version, uptime, server log
 - **Access**:
   - create users, reset passwords, set expiry and connection limits, drop users
   - grant a user `readonly`, `readwrite`, `owner` or `admin` on a database. The first three are group roles (`<db>_readonly`, …) with default privileges, so tables created later are covered
@@ -98,7 +123,7 @@ pgAdmin's **Schema Diff** (Tools menu) can also compare local with preprod.
 
 ## Portability
 
-- Everything lives in this folder: binaries in `runtime/`, data in `data/<major>/`, pgAdmin settings in `pgadmin-data/`
+- Everything lives in this folder: binaries in `runtime/`, data in `data/<major>/`, pgAdmin settings in `pgadmin-data/<pgAdmin version>/`
 - Stop the server before copying or moving the folder
 - Clusters use the `C` locale and UTF-8, so a data folder works on any Windows machine
 - Keep it out of OneDrive/Dropbox folders, which can lock database files
@@ -111,7 +136,7 @@ pgAdmin's **Schema Diff** (Tools menu) can also compare local with preprod.
 | Scripts are blocked | `pg.cmd` runs PowerShell with `-ExecutionPolicy Bypass` for that process only; run it through `pg.cmd`, not `pg.ps1` |
 | Checksum mismatch | the download was corrupted or intercepted; it is deleted, run `pg setup` again |
 | Behind a proxy | download the files listed in `config/versions.json` into `downloads/` by hand, or use a release bundle |
-| Server won't start | see `logs/postgres-14.log` |
+| Server won't start | see `logs/postgres-<major>.log` |
 
 ## Licenses
 

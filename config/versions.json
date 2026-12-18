@@ -5,6 +5,17 @@
       "file": "postgresql-14.12-1-windows-x64-binaries.zip",
       "sha256": "8243a53813a3f1eb5632324f5cee28fe76b684cba13c2e057e7ce2321b7f761b",
       "pgadmin": "8.6"
+    },
+    "18.4": {
+      "url": "https://get.enterprisedb.com/postgresql/postgresql-18.4-1-windows-x64-binaries.zip",
+      "file": "postgresql-18.4-1-windows-x64-binaries.zip",
+      "sha256": "7effe34c0bf89027b3f171447d351cbc460f4566c8d0f643daec67f140787858",
+      "pgadmin": "9.15"
+    },
+    "19.0": {
+      "url": "https://get.enterprisedb.com/postgresql/postgresql-19.0-1-windows-x64-binaries.zip",
+      "file": "postgresql-19.0-1-windows-x64-binaries.zip",
+      "sha256": "bc397f1e58f018e364262074c2e9d960f6169e7436892dbe6e73313d1bb201ff"
     }
   },
   "python": {
