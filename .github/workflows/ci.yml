@@ -50,6 +50,13 @@ jobs:
           Stop-Process $p -Force
           if (-not $ok) { exit 1 }
 
+      - name: pgAdmin
+        if: matrix.pg == '18'
+        run: |
+          .\pg.cmd pgadmin --no-browser; if ($LASTEXITCODE) { exit 1 }
+          if ((Invoke-WebRequest http://127.0.0.1:8433/misc/ping -UseBasicParsing).StatusCode -ne 200) { exit 1 }
+          .\pg.cmd pgadmin stop
+
       - name: Stop
         if: always()
         run: .\pg.cmd stop

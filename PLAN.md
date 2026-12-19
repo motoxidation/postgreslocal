@@ -15,7 +15,7 @@ The whole thing ships as a single folder or zip. You can copy it anywhere and ru
 |---|---|
 | 1. Spike | Done. Postgres, pgAdmin, embeddable Python and dbmate all run as a standard user from any path |
 | 2. Core CLI | Done |
-| 3. pgAdmin | Done. `APPDATA`/`LOCALAPPDATA` redirected and `--user-data-dir` passed, so nothing is written to the user profile |
+| 3. pgAdmin | Done. Now its own download (PyPI package, run on the bundled Python in a browser/Edge app window), separate from the PostgreSQL zips |
 | 4. Migrations | Done. verify catches drift and broken rollbacks |
 | 5. Control Panel | Done |
 | 6. Bundle and release | Done. CI smoke test on push, bundles attached on `v*` tags |
@@ -35,7 +35,7 @@ Spike findings:
 | Piece | How it runs without admin |
 |---|---|
 | PostgreSQL | EDB's **binaries zip** (not the installer). `initdb` + `pg_ctl` run it as a normal user process. Verified: the 14.12 zip URL works (HTTP 200, ~334 MB) |
-| pgAdmin 4 | The EDB zip includes a `pgAdmin 4/` folder (desktop app with its own Python). A `config_local.py` points its storage at the bundle instead of `%APPDATA%` |
+| pgAdmin 4 | The `pgadmin4` wheel from PyPI, unpacked into `runtime/pgadmin/<ver>/web` (tests skipped for path length) with its dependencies in `lib/`, run on the bundled Python in desktop mode. `config/pgadmin_local.py` keeps its data in the bundle and points it at every installed version's tools |
 | Control Panel | A Flask app on the **Windows embeddable Python** (a ~15 MB zip that needs no install), with its dependencies shipped alongside. Listens on `127.0.0.1` only |
 | Migrations | A small runner on top of `psql` that runs plain `.sql` files as-is, once each, in filename order (see decision D1) |
 | Entry point | `pg.cmd` runs `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\pg.ps1`. Bypass at process scope needs no admin |
@@ -169,7 +169,7 @@ Binaries aren't committed because GitHub rejects files over 100 MB. `setup` down
 |---|---|---|---|
 | D1 | Migration tool | **Plain SQL via psql**, tracked in `sql_migrations` (replaced dbmate) | Existing schema files have to run unchanged: no renaming, no `migrate:up` headers. psql also allows `\i`/`\copy`. No automatic rollback; use backups or a new file |
 | D2 | Panel stack | Flask + psycopg on embeddable Python | Portable, no install, easy to maintain. Fallback: reuse pgAdmin's bundled Python to save ~30 MB, at the cost of coupling to pgAdmin's library versions |
-| D3 | pgAdmin version | The copy bundled with the 14.12 zip at first; tracked separately in `versions.json` | The bundled copy is old (8.x era). A newer copy can come later from the pgAdmin installer, unpacked with `innoextract`, which needs no admin |
+| D3 | pgAdmin version | The PyPI wheel, pinned in `versions.json`, independent of the PostgreSQL version | EDB dropped pgAdmin from the 19 zips, and innoextract can't unpack current pgAdmin installers. Trade-off: it runs in a browser window instead of the old desktop shell |
 | D4 | Locale | `--locale=C`, `UTF8` | Windows locale names differ between machines, and the data dir has to work on all of them |
 | D5 | Auth | `scram-sha-256`, localhost only by default | Safe default. LAN access only when turned on in the Panel |
 | D6 | Service | None. Manual start, optional per-user logon task | A Windows service needs admin |
@@ -207,8 +207,9 @@ Build in this order: auth and Server page → **Access** (roles, templates, gran
 ### Phase 7: Version upgrades
 Done so far:
 - `pg use <version>` / `pg versions`, plus a dropdown on the Panel's Server page. 18.4 and 19.0 are listed next to 14.12
-- 19.0's EDB zip has no pgAdmin, so it borrows pgAdmin 9.15 from the 18.4 zip. pgAdmin settings are kept per pgAdmin version because pgAdmin upgrades its settings db in place
-- pg_dump 17.6+/18+ writes a random `estrict` key into every dump. `schema.sql` drops it, and the "Dumped from/by version" lines, so verify only flags real schema changes, even across versions
+- 19.0's EDB zip has no pgAdmin, so pgAdmin is now its own download: the PyPI wheel, the same for every PostgreSQL version. The official pgAdmin installer was ruled out because it's Inno Setup 6.6, which innoextract (6.0.5 max) can't unpack, and running it installs software. pgAdmin settings are kept per pgAdmin version because pgAdmin upgrades its settings db in place
+- Two of pgAdmin's dependencies only ship as source. The embeddable Python can't build them in pip's isolated env (it ignores PYTHONPATH), so setup puts setuptools next to the panel packages and builds with `--no-build-isolation`
+- pg_dump 17.6+/18+ writes a random `\restrict` key into every dump. `schema.sql` drops it, and the "Dumped from/by version" lines, so verify only flags real schema changes, even across versions
 - 18+ `initdb` turns data checksums on by default. Fine for new clusters, but `pg_upgrade` from 14 would need `--no-data-checksums` on the new cluster
 
 Still open:

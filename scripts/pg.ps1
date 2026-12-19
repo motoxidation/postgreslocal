@@ -36,6 +36,12 @@ $PyHome = "$Root\runtime\python\$($Versions.python.version)"
 $Python = "$PyHome\python.exe"
 $MigrationsDir = "$Root\db\migrations"
 $SchemaFile = "$Root\db\schema.sql"
+# pgAdmin is its own download, the same for every PostgreSQL version
+$PgAdminVersion = $Versions.pgadmin.version
+$PgAdminHome = "$Root\runtime\pgadmin\$PgAdminVersion"
+# pgAdmin upgrades its settings db in place and can't go back, so each pgAdmin version keeps its own
+$PgAdminData = "$Root\pgadmin-data\$PgAdminVersion"
+$PgAdminPort = Get-Cfg 'PGADMIN_PORT' '8433'
 
 # listed postgres versions, newest first
 function Get-PgVersions { @($Versions.postgres.PSObject.Properties.Name | Sort-Object { [version]$_ } -Descending) }
@@ -49,13 +55,6 @@ function Resolve-PgVersion([string]$Want) {
     throw "PostgreSQL $Want is not listed in config\versions.json (listed: $($all -join ', '))"
 }
 
-# the zip that carries pgAdmin; EDB stopped shipping it in the 19 zips, so those borrow the newest one that has it
-function Get-PgAdminInfo([string]$Ver) {
-    if ($Versions.postgres.$Ver.pgadmin) { return $Versions.postgres.$Ver }
-    foreach ($v in Get-PgVersions) { if ($Versions.postgres.$v.pgadmin) { return $Versions.postgres.$v } }
-    throw 'No version in config\versions.json comes with pgAdmin'
-}
-
 function Set-PgVersion([string]$Ver) {
     $script:PgVersion = Resolve-PgVersion $Ver
     $script:PgMajor = $PgVersion.Split('.')[0]
@@ -64,10 +63,6 @@ function Set-PgVersion([string]$Ver) {
     $script:PgBin = "$PgHome\bin"
     $script:DataDir = "$Root\data\$PgMajor"
     $script:LogFile = "$LogDir\postgres-$PgMajor.log"
-    $script:PgAdminInfo = Get-PgAdminInfo $PgVersion
-    $script:PgAdminHome = "$Root\runtime\pgadmin\$($PgAdminInfo.pgadmin)"
-    # pgAdmin upgrades its settings db in place and can't go back, so each pgAdmin version keeps its own
-    $script:PgAdminData = "$Root\pgadmin-data\$($PgAdminInfo.pgadmin)"
     $env:PATH = "$PgBin;$env:PATH"
 }
 
@@ -162,10 +157,44 @@ function Install-Postgres {
 }
 
 function Install-PgAdmin {
-    if (Test-Path "$PgAdminHome\runtime\pgAdmin4.exe") { return }
-    $zip = Get-Artifact $PgAdminInfo
-    Write-Host "Extracting pgAdmin $($PgAdminInfo.pgadmin) (takes a minute)"
-    Expand-ZipPart $zip 'pgsql/pgAdmin 4/' $PgAdminHome
+    if (Test-Path "$PgAdminHome\web\config_local.py") { return }
+    Install-Python
+    $whl = Get-Artifact $Versions.pgadmin
+    # short temp name: pgAdmin's deepest files leave little room under the 260-character path limit
+    $tmp = "$Root\runtime\pgadmin\new"
+    if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+    $z = [IO.Compression.ZipFile]::OpenRead($whl)
+    try {
+        # test files nest deepest of all and aren't needed to run it, so they're skipped
+        $longest = ($z.Entries | Where-Object { $_.FullName -like 'pgadmin4/*' -and $_.FullName -notlike '*/tests/*' } |
+            ForEach-Object { $_.FullName.Length - 'pgadmin4/'.Length } | Measure-Object -Maximum).Maximum
+        $meta = $z.Entries | Where-Object { $_.FullName -like '*.dist-info/METADATA' } | Select-Object -First 1
+        $reader = New-Object IO.StreamReader($meta.Open())
+        $lines = $reader.ReadToEnd() -split "`r?`n"
+        $reader.Dispose()
+    }
+    finally { $z.Dispose() }
+    $need = "$tmp\web.partial\".Length + $longest
+    if ($need -gt 259) {
+        throw "This folder's path is too long for pgAdmin by $($need - 259) characters. Move postgreslocal somewhere shorter, like C:\dev\postgreslocal"
+    }
+    Write-Host "Extracting pgAdmin $PgAdminVersion"
+    Expand-ZipPart $whl 'pgadmin4/' "$tmp\web" @('*') @('*/tests/*')
+    $reqs = $lines | Where-Object { $_ -match '^Requires-Dist: ' -and $_ -notmatch 'extra ==' } | ForEach-Object { $_.Substring(15) }
+    Set-Content "$tmp\requirements.txt" $reqs -Encoding ASCII
+    $pip = Get-Artifact $Versions.pip
+    # a few dependencies only ship as source; the embeddable Python can't build them in pip's isolated env,
+    # so setuptools goes next to the Control Panel packages and the build uses it directly
+    if (-not (Test-Path "$PyHome\Lib\site-packages\setuptools")) {
+        Invoke-Exe $Python @($pip, 'install', '--quiet', '--disable-pip-version-check', '--no-warn-script-location',
+            '--target', "$PyHome\Lib\site-packages", 'setuptools')
+    }
+    Write-Host 'Installing pgAdmin packages (takes a few minutes)'
+    Invoke-Exe $Python @($pip, 'install', '--quiet', '--disable-pip-version-check', '--no-warn-script-location',
+        '--no-build-isolation', '--prefer-binary', '--target', "$tmp\lib", '-r', "$tmp\requirements.txt")
+    Copy-Item "$Root\config\pgadmin_local.py" "$tmp\web\config_local.py"
+    if (Test-Path $PgAdminHome) { Remove-Item $PgAdminHome -Recurse -Force }
+    Move-Item $tmp $PgAdminHome
 }
 
 function Install-Python {
@@ -495,7 +524,8 @@ function Write-PgAdminServers {
     Set-Content $pass "127.0.0.1:${Port}:*:${SuperUser}:$($Password -replace '([:\\])', '\$1')" -NoNewline -Encoding ASCII
     $servers = @{ Servers = @{ '1' = @{
                 Name = "local :$Port"; Group = 'postgreslocal'; Host = '127.0.0.1'; Port = [int]$Port
-                MaintenanceDB = 'postgres'; Username = $SuperUser; SSLMode = 'disable'
+                MaintenanceDB = 'postgres'; Username = $SuperUser
+                ConnectionParameters = @{ sslmode = 'disable'; passfile = $pass }
             }
         }
     }
@@ -504,37 +534,58 @@ function Write-PgAdminServers {
     $json
 }
 
-function Start-PgAdmin {
+function Get-PgAdminProcess {
+    $c = Get-NetTCPConnection -LocalPort $PgAdminPort -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($c) { Get-Process -Id $c.OwningProcess -ErrorAction SilentlyContinue }
+}
+
+function Start-PgAdmin([switch]$NoBrowser) {
+    if ($Rest -contains 'stop') { Stop-PgAdmin; return }
     Install-PgAdmin
-    # settings from before per-version folders all belong to 8.6, the only pgAdmin back then
-    $old = "$Root\pgadmin-data"
-    if ((Test-Path "$old\roaming") -and -not (Test-Path "$old\8.6")) {
-        New-Dir "$old\8.6"
-        Get-ChildItem $old -Force | Where-Object { $_.Name -in 'roaming', 'local', 'pgpass', 'servers.json' -or $_.Name -like '.servers-*' } |
-            Move-Item -Destination "$old\8.6"
-    }
-    New-Dir "$PgAdminData\roaming"; New-Dir "$PgAdminData\local"
-    $env:APPDATA = "$PgAdminData\roaming"
-    $env:LOCALAPPDATA = "$PgAdminData\local"
-    $env:PATH = "$PgAdminHome\runtime;$env:PATH"
+    Copy-Item "$Root\config\pgadmin_local.py" "$PgAdminHome\web\config_local.py" -Force
+    New-Dir $PgAdminData
     'PGHOST', 'PGPORT', 'PGUSER', 'PGPASSWORD' | ForEach-Object { Remove-Item "Env:\$_" -ErrorAction SilentlyContinue }
     $json = Write-PgAdminServers
     $env:PGPASSFILE = "$PgAdminData\pgpass"
+    $env:PGL_PGADMIN_DATA = $PgAdminData
+    $env:PGL_PG_BIN = $PgBin
+    $env:PGADMIN_SERVER_MODE = 'OFF'
+    $env:PGADMIN_INT_PORT = $PgAdminPort
+    $launch = @("$Root\scripts\pgadmin.py", $PgAdminHome)
     $marker = "$PgAdminData\.servers-$Port"
     if (-not (Test-Path $marker)) {
-        Push-Location "$PgAdminHome\web"
-        try {
-            if (-not (Test-Path "$PgAdminData\roaming\pgAdmin\pgadmin4.db")) {
-                Invoke-Exe "$PgAdminHome\python\python.exe" @('setup.py', 'setup-db') -Capture | Out-Null
-            }
-            Invoke-Exe "$PgAdminHome\python\python.exe" @('setup.py', 'load-servers', $json) -Capture | Out-Null
-        }
-        finally { Pop-Location }
+        if (-not (Test-Path "$PgAdminData\pgadmin4.db")) { Invoke-Exe $Python ($launch + @('setup.py', 'setup-db')) -Capture | Out-Null }
+        Invoke-Exe $Python ($launch + @('setup.py', 'load-servers', $json)) -Capture | Out-Null
         Set-Content $marker '' -NoNewline
     }
-    Start-Process -FilePath "$PgAdminHome\runtime\pgAdmin4.exe" -WorkingDirectory "$PgAdminHome\runtime" `
-        -ArgumentList "`"--user-data-dir=$PgAdminData\local\pgadmin4\User Data`""
-    Write-Host 'pgAdmin starting'
+    $url = "http://127.0.0.1:$PgAdminPort/"
+    $p = Get-PgAdminProcess
+    if ($p -and $p.Path -ne (Get-Item $Python).FullName) { throw "Port $PgAdminPort is already in use by '$($p.ProcessName)'. Change PGADMIN_PORT in .env" }
+    if (-not $p) {
+        # ShellExecute and a hidden window: it keeps running after this script ends
+        Start-Process -FilePath $Python -ArgumentList ($launch + 'pgAdmin4.py' | ForEach-Object { "`"$_`"" }) -WindowStyle Hidden
+        Write-Host 'Starting pgAdmin'
+        $up = $false
+        foreach ($i in 1..120) {
+            try { $up = (Invoke-WebRequest "${url}misc/ping" -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200 } catch {}
+            if ($up) { break }
+            Start-Sleep -Milliseconds 500
+        }
+        if (-not $up) { throw "pgAdmin didn't start, see pgadmin-data\$PgAdminVersion\pgadmin4.log" }
+    }
+    if ($NoBrowser -or (Test-Flag '--no-browser')) { Write-Host "pgAdmin on $url"; return }
+    # an Edge app window looks like the old desktop app; any browser works
+    $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") |
+        Where-Object { Test-Path $_ } | Select-Object -First 1
+    if ($edge) { Start-Process $edge "--app=$url" } else { Start-Process $url }
+    Write-Host "pgAdmin on $url (stop it with: pg pgadmin stop)"
+}
+
+function Stop-PgAdmin {
+    $p = Get-PgAdminProcess
+    if (-not $p -or $p.Path -ne (Get-Item $Python).FullName) { Write-Host 'pgAdmin is not running'; return }
+    Stop-Process -Id $p.Id -Force
+    Write-Host 'pgAdmin stopped'
 }
 
 function Start-Panel {
@@ -616,9 +667,17 @@ function Use-Version {
     Set-PgVersion $target
     Set-EnvValue 'PG_VERSION' $PgVersion
     Write-Host "Selected PostgreSQL $PgVersion (data\$PgMajor)"
+    $isNew = -not (Test-Path "$PgBin\postgres.exe")
     Install-Postgres
     Initialize-Cluster
     if ($wasRunning) { Start-Server }
+    # pgAdmin learns which PostgreSQL tools exist when it starts
+    $pga = Get-PgAdminProcess
+    if ($isNew -and $pga -and $pga.Path -eq (Get-Item $Python).FullName) {
+        Write-Host 'Restarting pgAdmin so it can use the new version''s tools'
+        Stop-PgAdmin
+        Start-PgAdmin -NoBrowser
+    }
 }
 
 function Show-Env {
@@ -638,7 +697,8 @@ usage: pg <command>
   use <version>           switch version (pg use 18), installs it if needed
   psql [db]               open psql
   ui [--no-browser]       Control Panel
-  pgadmin                 launch pgAdmin
+  pgadmin [--no-browser]  start pgAdmin and open it
+  pgadmin stop            stop pgAdmin
   migrate up              run pending db\migrations\*.sql files, each once, in filename order
   migrate status          list applied / pending files
   migrate new <name>      new empty .sql file
